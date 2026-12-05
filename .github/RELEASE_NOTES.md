@@ -1,16 +1,17 @@
-**Download `NeuralPiano-mac-arm64.zip`** (for Macs with Apple silicon: M1, M2, M3, M4…).
+Download the zip for your computer, unzip it and follow its `INSTALL.txt`:
 
-Unzip it and follow `INSTALL.txt`:
+| file | for |
+|---|---|
+| `NeuralPiano-mac-arm64.zip` | Macs with Apple silicon (M1, M2, M3, M4…): AU, VST3 and a standalone app |
+| `NeuralPiano-windows-x64.zip` | Windows 10/11, 64-bit: VST3 and a standalone app |
+| `NeuralPiano-linux-x64.zip` | Linux, x86-64: VST3 and a standalone app |
 
-1. Copy `Neural Piano.component` to `~/Library/Audio/Plug-Ins/Components/` and
-   `Neural Piano.vst3` to `~/Library/Audio/Plug-Ins/VST3/`.
-2. The plugin isn't signed by a paid Apple developer account, so macOS blocks it. Run this once in
-   Terminal:
+**Mac:** the plugin isn't signed by a paid Apple developer account, so macOS blocks it. After
+copying the plugins, run this once in Terminal:
 
-       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Neural Piano.vst3" ~/Library/Audio/Plug-Ins/Components/"Neural Piano.component"
+    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Neural Piano.vst3" ~/Library/Audio/Plug-Ins/Components/"Neural Piano.component"
 
-3. Restart your music program. "Neural Piano" appears as an instrument.
-
-Intel Macs, Windows and Linux: build from source; see the README.
+Windows and Linux builds need a processor with AVX2 (almost any PC from 2015 on). Intel Macs:
+build from source (see the README).
 
 License: CC BY-NC-SA 4.0. Trained on MAESTRO v3.

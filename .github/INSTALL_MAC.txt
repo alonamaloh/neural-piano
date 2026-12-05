@@ -1,5 +1,8 @@
 Neural Piano for Macs with Apple silicon (M1, M2, M3, M4...)
 
+(Also included: "Neural Piano.app", a standalone app to play from a MIDI keyboard without a music
+program. The first time, right-click it and choose Open.)
+
 1. Copy the two plugins into these folders. In Finder, press Cmd+Shift+G and paste the folder path:
      Neural Piano.component  ->  ~/Library/Audio/Plug-Ins/Components/
      Neural Piano.vst3       ->  ~/Library/Audio/Plug-Ins/VST3/

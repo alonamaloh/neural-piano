@@ -53,7 +53,7 @@ struct KeyOsc {
 
     void load(Reader& r) {
         char magic[4];
-        if (std::fread(magic, 1, 4, r.f) != 4) throw std::runtime_error("empty KeyNetOsc file");
+        if (r.read(magic, 1, 4) != 4) throw std::runtime_error("empty KeyNetOsc file");
         const bool multi = !std::memcmp(magic, "KOS2", 4);
         if (!multi && std::memcmp(magic, "KOS1", 4)) throw std::runtime_error("not a KeyNetOsc file");
         if (multi) { n_years = r.i32(); for (int i = 0; i < n_years; ++i) years.push_back(r.i32()); }
@@ -320,7 +320,7 @@ struct ResVoc {
     ResVoc(const void* data, size_t n) { Reader r(data, n); load(r); }
     void load(Reader& r) {
         char magic[4];
-        if (std::fread(magic, 1, 4, r.f) != 4) throw std::runtime_error("empty residual file");
+        if (r.read(magic, 1, 4) != 4) throw std::runtime_error("empty residual file");
         two = !std::memcmp(magic, "RES2", 4);
         if (!two && std::memcmp(magic, "RES1", 4)) throw std::runtime_error("not a residual file");
         Cf = r.i32(); Nf = r.i32(); Hf = r.i32(); nf = r.i32(); Cs = r.i32(); Ns = r.i32(); Hs = r.i32(); ns = r.i32();

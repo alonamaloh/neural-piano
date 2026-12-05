@@ -20,43 +20,62 @@
 // Helpers (as in piano.cpp)
 // ---------------------------------------------------------------------------
 
+#ifdef _WIN32
+static inline void* aligned_malloc32(size_t n) { return _aligned_malloc(n, 32); }
+static inline void aligned_free32(void* p) { _aligned_free(p); }
+#else
+static inline void* aligned_malloc32(size_t n) { return std::aligned_alloc(32, n); }
+static inline void aligned_free32(void* p) { std::free(p); }
+#endif
+
 template <class T>
 struct AlignedVec {
     T* p = nullptr;
     size_t n = 0;
     AlignedVec() = default;
     explicit AlignedVec(size_t n_) : n(n_) {
-        p = static_cast<T*>(std::aligned_alloc(32, ((n * sizeof(T) + 31) / 32) * 32 + 32));
+        p = static_cast<T*>(aligned_malloc32(((n * sizeof(T) + 31) / 32) * 32 + 32));
         std::memset(p, 0, n * sizeof(T));
     }
     AlignedVec(const AlignedVec&) = delete;
     AlignedVec(AlignedVec&& o) noexcept : p(o.p), n(o.n) { o.p = nullptr; o.n = 0; }
     AlignedVec& operator=(AlignedVec&& o) noexcept {
-        std::free(p); p = o.p; n = o.n; o.p = nullptr; o.n = 0; return *this;
+        aligned_free32(p); p = o.p; n = o.n; o.p = nullptr; o.n = 0; return *this;
     }
-    ~AlignedVec() { std::free(p); }
+    ~AlignedVec() { aligned_free32(p); }
     T& operator[](size_t i) { return p[i]; }
     const T& operator[](size_t i) const { return p[i]; }
 };
 using Buf = AlignedVec<float>;
 
+// Reads a model file, or a model embedded in memory (the plugin), the same way on every platform.
 struct Reader {
-    FILE* f;
-    explicit Reader(const std::string& path) : f(std::fopen(path.c_str(), "rb")) {
+    std::vector<char> own;                   // file contents (when read from a path)
+    const char* data = nullptr;
+    size_t size = 0, pos = 0;
+    explicit Reader(const std::string& path) {
+        FILE* f = std::fopen(path.c_str(), "rb");
         if (!f) throw std::runtime_error("cannot open " + path);
+        std::fseek(f, 0, SEEK_END); own.resize(static_cast<size_t>(std::ftell(f))); std::fseek(f, 0, SEEK_SET);
+        const size_t got = own.empty() ? 0 : std::fread(own.data(), 1, own.size(), f);
+        std::fclose(f);
+        if (got != own.size()) throw std::runtime_error("cannot read " + path);
+        data = own.data(); size = own.size();
     }
-    Reader(const void* data, size_t n) : f(fmemopen(const_cast<void*>(data), n, "rb")) {     // from memory
-        if (!f) throw std::runtime_error("cannot read model from memory");
+    Reader(const void* d, size_t n) : data(static_cast<const char*>(d)), size(n) {}     // from memory
+    size_t read(void* dst, size_t elem, size_t count) {                 // like fread: returns whole elements read
+        const size_t k = std::min(count, elem ? (size - pos) / elem : 0);
+        std::memcpy(dst, data + pos, k * elem); pos += k * elem;
+        return k;
     }
-    ~Reader() { std::fclose(f); }
     void magic(const char* m) {
         char got[4];
-        if (std::fread(got, 1, 4, f) != 4 || std::memcmp(got, m, 4))
+        if (read(got, 1, 4) != 4 || std::memcmp(got, m, 4))
             throw std::runtime_error(std::string("bad file magic, expected ") + m);
     }
     template <class T> T get() {
         T v;
-        if (std::fread(&v, sizeof(T), 1, f) != 1) throw std::runtime_error("unexpected end of file");
+        if (read(&v, sizeof(T), 1) != 1) throw std::runtime_error("unexpected end of file");
         return v;
     }
     int32_t i32() { return get<int32_t>(); }
@@ -65,7 +84,7 @@ struct Reader {
         if (expect && n != expect)
             throw std::runtime_error("tensor size " + std::to_string(n) + " != expected " + std::to_string(expect));
         std::vector<float> v(n);
-        if (std::fread(v.data(), 4, n, f) != n) throw std::runtime_error("unexpected end of file");
+        if (read(v.data(), 4, n) != n) throw std::runtime_error("unexpected end of file");
         return v;
     }
 };

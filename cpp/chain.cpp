@@ -503,7 +503,7 @@ struct Stage1 {
     int n_out = 0;
     explicit Stage1(const std::string& path) {
         char magic[5] = {};
-        { Reader r(path); if (std::fread(magic, 1, 4, r.f) != 4) throw std::runtime_error("empty stage 1 file"); }
+        { Reader r(path); if (r.read(magic, 1, 4) != 4) throw std::runtime_error("empty stage 1 file"); }
         if (std::string(magic) == "SPN1") { spec = std::make_unique<SpecNet>(path); n_out = spec->n_out; }
         else if (std::string(magic) == "KEY1") { Reader r(path); r.magic("KEY1"); key = std::make_unique<KeyNet>(r); n_out = key->n_bins; }
         else throw std::runtime_error("unknown stage 1 file " + path);

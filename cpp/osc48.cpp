@@ -43,7 +43,7 @@ static constexpr int HOP = 96;
 static int check(const KeyOsc& ko, const ResVoc& rv, const std::vector<Event>& ev, const std::string& path) {
     Reader r(path);
     char mg[4];
-    if (std::fread(mg, 1, 4, r.f) != 4) throw std::runtime_error("empty check file");
+    if (r.read(mg, 1, 4) != 4) throw std::runtime_error("empty check file");
     const bool two = !std::memcmp(mg, "CKO2", 4);
     if (two != rv.two) throw std::runtime_error("check file and residual model disagree (one or two branches)");
     const int n = r.i32(), k0 = r.i32();
