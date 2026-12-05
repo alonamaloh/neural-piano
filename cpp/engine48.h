@@ -526,7 +526,7 @@ struct OscBank {
         for (size_t j = 0; j < idx.size(); ++j) {
             const int kh = idx[j];
             ok[j] = m.freq[kh] < sr / 2;
-            omega[j] = 2.0 * M_PI * m.freq[kh] / sr;
+            omega[j] = tau * m.freq[kh] / sr;
             wr96[j] = std::cos(hop * omega[j]); wi96[j] = std::sin(hop * omega[j]);
             wr1[j] = static_cast<float>(std::cos(omega[j])); wi1[j] = static_cast<float>(std::sin(omega[j]));
             cd[j] = std::cos(m.dph[kh]); sd[j] = std::sin(m.dph[kh]);

@@ -2,10 +2,8 @@
 // _mm256_* calls are translated to NEON by SIMDe (third_party/simde, MIT licence).
 // -DPIANO_FORCE_SIMDE on x86 uses SIMDe's portable code (for testing that path here).
 #pragma once
-#include <cmath>
-#ifndef M_PI                      // not defined by Windows compilers' <cmath>
-#define M_PI 3.14159265358979323846
-#endif
+constexpr double tau = 6.283185307179586476925286766559;     // own constants: M_PI isn't standard C++
+constexpr double pi = tau * 0.5;
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(PIANO_FORCE_SIMDE)
   #define PIANO_X86 1
   #include <immintrin.h>

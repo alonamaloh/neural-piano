@@ -6,6 +6,7 @@
 // Phasors are renormalized once per block.
 //
 //   g++ -O3 -march=native -o cpp/osc_bench cpp/osc_bench.cpp && cpp/osc_bench 3000
+constexpr double tau = 6.283185307179586476925286766559;
 #include <immintrin.h>
 #include <chrono>
 #include <cmath>
@@ -22,7 +23,7 @@ struct Bank {
         for (int j = 0; j < n; j++) {
             double f = 30.0 + 19000.0 * j / n, ph = 0.1 * j;
             zr[j] = cos(ph); zi[j] = sin(ph);
-            wr[j] = cos(2 * M_PI * f / 48000); wi[j] = sin(2 * M_PI * f / 48000);
+            wr[j] = cos(tau * f / 48000); wi[j] = sin(tau * f / 48000);
             aL[j] = aR[j] = 1e-3f; dL[j] = dR[j] = 1e-7f;
         }
     }

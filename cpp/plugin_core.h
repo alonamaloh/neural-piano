@@ -20,7 +20,7 @@ struct Resampler {
             const double frac = static_cast<double>(p) / PHASES;
             for (int k = 0; k < 2 * HALF; ++k) {
                 const double t = (k - HALF + 1) - frac;                  // tap k is input sample floor(pos) + k - HALF + 1
-                const double x = M_PI * cutoff * t;
+                const double x = pi * cutoff * t;
                 const double sinc = std::fabs(t) < 1e-9 ? 1.0 : std::sin(x) / x;
                 const double u = t / HALF;
                 const double win = std::fabs(u) >= 1 ? 0.0 : bessel0(beta * std::sqrt(1 - u * u)) / bessel0(beta);
