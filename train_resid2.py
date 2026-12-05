@@ -11,6 +11,7 @@ gan48 losses and judges (from --init-judges, e.g. the teacher's checkpoint).
 """
 import argparse
 import copy
+import shutil
 import csv
 import json
 import os
@@ -31,6 +32,18 @@ from midi_features import collate_events
 from resid2 import AmbientBranch, MechBranch, N_BANDS, make_noise_bank
 from stage1 import build_stage1
 from train_resid48 import ChainData, keynet_parts, render_osc, level_db, EVAL_FILES, EVAL_START, EVAL_SECONDS
+from room_render import partial_room, wet_power, render_wet
+
+
+def osc_audio(info, kc, n, seed, year):
+    """The oscillators as the plugin plays them: the dry partials, plus the learned hall tail (wet oscillators)
+    when the tone model has a room (Reverb 100%)."""
+    osc = render_osc(info["q"][:, kc:], info["freqs"], n, seed=seed, year=year)
+    if "room_a" in info:
+        pa, pg = partial_room(info["room_a"], info["room_g"], info["freqs"])
+        qt = wet_power(info["q"], pa, pg)                                    # tail over the whole clip, incl. context
+        osc = osc + render_wet(qt[:, kc:], info["freqs"], n, seed=seed + 7919)
+    return osc
 
 
 @torch.no_grad()
@@ -102,7 +115,7 @@ def eval2(S1, mech_b, amb_b, bank_lb, val, out_dir, dev, bank):
         pred, info = stage1_all(S1, ev, yr, kc + n // HOP, dev)
         g = torch.Generator(device=dev).manual_seed(f)
         ma, aa = run_resid2(mech_b, amb_b, info, pred, kc, burn, EVAL_SECONDS * SR, dev, bank, g, grad=False)
-        osc = render_osc(info["q"][:, kc:], info["freqs"], n, seed=f, year=yr)
+        osc = osc_audio(info, kc, n, f, yr)
         cut = lambda z: z[..., burn:]
         y, real = cut(osc + ma + aa).clamp(-1, 1), torch.from_numpy(a)[None].to(dev)[..., pre + burn:]
         for name, z in (("chain", y), ("room0", cut(osc + ma)), ("mech", cut(ma)), ("ambient", cut(aa))):
@@ -143,6 +156,7 @@ def main():
     ap.add_argument("--Cf", type=int, default=96)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--val-every", type=int, default=1000)
+    ap.add_argument("--keep-every", type=int, default=0, help="keep a copy of the checkpoint every N steps (pick by separation test)")
     args = ap.parse_args()
     dev = "cuda"
     stage1.use_data(args.data)
@@ -249,7 +263,7 @@ def main():
             st |= dict(l1=l1.item(), sc=sc.item(), band_db=lb.item() * 10 / 2.302585)
         else:
             audio = a.to(dev, non_blocking=True)
-            osc = render_osc(info["q"][:, kc:], info["freqs"], n_burn + n_len, seed=step, year=yr)
+            osc = osc_audio(info, kc, n_burn + n_len, step, yr)
             yfull = osc + y_res
             y, x, y_burn = yfull[..., n_burn:], audio[..., pre + n_burn:], yfull[..., :n_burn].detach()
             xd, yd = x.flatten(0, 1), y.flatten(0, 1)
@@ -281,6 +295,8 @@ def main():
             log.flush(); acc, t0 = {}, time.time()
         if step % args.val_every == 0 or step == args.steps:
             save()
+            if args.keep_every and step % args.keep_every == 0:
+                shutil.copy(ckpt_path, os.path.join(args.out, f"ckpt_{step}.pt"))
             if not distill or step % (2 * args.val_every) == 0 or step == args.steps:
                 r = eval2(S1, ema_m, ema_a, bank_lb, val_set, os.path.join(args.out, "samples", f"s{step}"), dev, bank)
                 print(f"step {step:7d}  VALIDATION chain: corr {r['corr']:+.3f}  dB err {r['db_err']:.2f}  hiss {r['hiss']:+.1f} dB  "

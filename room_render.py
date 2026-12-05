@@ -35,14 +35,18 @@ def partial_room(room_a, room_g, freqs):
 
 @torch.no_grad()
 def wet_power(q, a, g):
-    """q [B, T, nc, 88, P] dry partial power per frame -> tail power per frame (same shape)."""
-    T = q.shape[1]
-    X = torch.zeros_like(q[:, 0])
-    out = torch.empty_like(q)
-    for t in range(T):                       # frame-rate recursion (cheap: T ~ a few thousand)
-        out[:, t] = a * X
-        X = a * X + g * q[:, t]
-    return out
+    """q [B, T, nc, 88, P] dry partial power per frame -> tail power per frame (same shape):
+    X(t) = a X(t-1) + g q(t), tail(t) = a X(t-1). a, g: per partial, [B, nc, 88, P] (or any shape with that many elements)."""
+    from model import linear_scan
+    B, T = q.shape[:2]
+    a = a.reshape(B, -1).float(); g = g.reshape(B, -1).float()
+    qf = q.reshape(B, T, -1).float()
+    la = torch.log(a.clamp(min=1e-30))[:, None].expand(B, T, -1).contiguous()
+    X = linear_scan(torch.complex(la, torch.zeros_like(la)),
+                    torch.complex(g[:, None] * qf, torch.zeros_like(qf)),
+                    torch.zeros(B, qf.shape[-1], dtype=torch.complex64, device=q.device)).real
+    prev = torch.cat([torch.zeros_like(X[:, :1]), X[:, :-1]], 1)
+    return (a[:, None] * prev).reshape(q.shape)
 
 
 @torch.no_grad()

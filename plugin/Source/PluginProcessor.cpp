@@ -16,6 +16,7 @@ public:
         yearParam = params.getRawParameterValue("year");
         volumeParam = params.getRawParameterValue("volume");
         roomParam = params.getRawParameterValue("room");
+        reverbParam = params.getRawParameterValue("reverb");
     }
 
     static juce::AudioProcessorValueTreeState::ParameterLayout layout(const PluginCore& c) {
@@ -29,6 +30,9 @@ public:
         // residual (hiss, room, noise floor) level between note attacks; hammer and pedal noise are kept
         l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"room", 1}, "Room & noise",
                                                           juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f));
+        // the hall's echo on the partials (0: dry piano, for your own reverb); no effect with models without a hall tail
+        l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"reverb", 1}, "Reverb",
+                                                          juce::NormalisableRange<float>(0.0f, 150.0f, 1.0f), 100.0f));
         return l;
     }
 
@@ -63,6 +67,7 @@ public:
         if (year != currentYear) { core->eng.set_year(year); currentYear = year; }
         core->gain = juce::Decibels::decibelsToGain(volumeParam->load());
         core->eng.room = roomParam->load() / 100.0f;
+        core->eng.reverb = reverbParam->load() / 100.0f;
 
         const int n = buffer.getNumSamples();
         float* L = buffer.getWritePointer(0);
@@ -109,6 +114,7 @@ private:
     std::atomic<float>* yearParam = nullptr;
     std::atomic<float>* volumeParam = nullptr;
     std::atomic<float>* roomParam = nullptr;
+    std::atomic<float>* reverbParam = nullptr;
     std::vector<MidiMsg> msgs;
     std::vector<float> tmpL, tmpR;
     int maxBlock = 2048, currentYear = -1;
