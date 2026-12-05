@@ -705,13 +705,13 @@ struct Engine {
                 const float gr = room + (1.0f - room) * en;
                 res[i] *= gr; res[HOP + i] *= gr;
             }
-        if (rv.two) {                                         // ambient (scaled by "Room & noise") joins the delayed oscillators
-            for (int i = 0; i < HOP; ++i) { osc[i] += room * amb[i]; osc[HOP + i] += room * amb[HOP + i]; }
-        }
-        for (int i = 0; i < HOP; ++i) {                       // oscillators delayed by D samples
-            dL[(dpos + D + i) % n] = osc[i]; dR[(dpos + D + i) % n] = osc[HOP + i];
-            L[i] = g_res * res[i] + g_osc * dL[(dpos + i) % n];
-            R[i] = g_res * res[HOP + i] + g_osc * dR[(dpos + i) % n];
+        const float ga = rv.two ? room : 0.0f;               // ambient (scaled by "Room & noise"), part of the residual
+        for (int i = 0; i < HOP; ++i) {                       // oscillators and ambient delayed by D samples (no PQMF delay)
+            const int w = (dpos + D + i) % n, r = (dpos + i) % n;
+            dL[w] = osc[i]; dR[w] = osc[HOP + i];
+            ambd[w] = ga * amb[i]; ambd[n + w] = ga * amb[HOP + i];
+            L[i] = g_res * (res[i] + ambd[r]) + g_osc * dL[r];
+            R[i] = g_res * (res[HOP + i] + ambd[n + r]) + g_osc * dR[r];
         }
         dpos = (dpos + HOP) % n;
         ++frame;

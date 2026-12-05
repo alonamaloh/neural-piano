@@ -107,3 +107,8 @@ noise floor, and its phase relation to the oscillator there (in phase: oscillato
 too loud; shifted: pitch error). Also list strong residual lines NOT at any partial (phantom partials
 at sums of partial frequencies, longitudinal string modes, soundboard modes): real physics the
 oscillators lack. Use: a map of where KeyNetOsc is wrong, and candidates for new oscillator features.
+
+2026-12-05, item 2 rule revised (user): the point of the two-branch residual is a working "Room & noise"
+control (and its 2.4x lower cost), not higher quality. New rule: adopt if the separation test passes
+(between-note background drops >= 10 dB at Noise 0 while attacks stay within 1 dB; the single residual's
+slider is measured the same way for comparison) and quality is within 0.02 corr / 0.2 dB of res48_02.
