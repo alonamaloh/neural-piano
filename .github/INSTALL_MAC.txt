@@ -1,0 +1,21 @@
+Neural Piano for Macs with Apple silicon (M1, M2, M3, M4...)
+
+1. Copy the two plugins into these folders. In Finder, press Cmd+Shift+G and paste the folder path:
+     Neural Piano.component  ->  ~/Library/Audio/Plug-Ins/Components/
+     Neural Piano.vst3       ->  ~/Library/Audio/Plug-Ins/VST3/
+
+2. macOS blocks plugins downloaded from the internet that aren't signed by a paid Apple developer
+   account. Open Terminal (in Applications > Utilities) and paste this line once:
+
+     xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Neural Piano.vst3" ~/Library/Audio/Plug-Ins/Components/"Neural Piano.component"
+
+3. Restart your music program (or make it rescan its plugins). "Neural Piano" appears as an
+   instrument: AU in Logic and GarageBand, VST3 or AU in REAPER, VST3 in Ableton Live and others.
+
+Controls:
+  Recording     which MAESTRO year (2004-2018) to imitate: piano, hall and microphones
+  Volume        output level
+  Room & noise  100%: the recordings' steady background (hiss, air); 0%: removed
+
+License: CC BY-NC-SA 4.0 (see LICENSE.txt). Free to use and share; not for commercial use.
+Trained on the MAESTRO dataset. Source code: https://github.com/alonamaloh/neural-piano
