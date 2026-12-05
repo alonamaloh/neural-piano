@@ -89,6 +89,9 @@ than real time it runs. Below 1.0x means crackles.
 
 ## How it was made
 
+**[How Neural Piano works](docs/how_it_works.md)** explains the sound model, the networks, the training
+and the real-time engine in detail.
+
 The Python files train the networks with PyTorch on a GPU. The C++ engine in `cpp/` runs them in the
 plugin, and `export_osc48.py` converts trained checkpoints into `plugin/models/*.bin`. The design
 notes and the experiment log are in `design/`; `design/research_plan.md` is the current plan.
