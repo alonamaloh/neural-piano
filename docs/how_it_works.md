@@ -77,6 +77,10 @@ The design follows the physics, so it helps to know what's in a piano note:
 - **The recording.** Microphone placement and the recording chain shape the tone (an
   "equalization" or EQ curve), the left/right balance per note, and the stereo image.
 
+![Spectrum of a real C#3 note](img/partials.png)
+
+*A real note from the recordings (C♯3, 2014). Top: its partials, with dashed lines at exact multiples of the fundamental. The peaks drift steadily to the right of the lines as the partial number grows. Bottom: partials 18–24 sit on the stretched formula (blue), not on the multiples (orange). By partial 24, the partial is 60 cents (more than half a semitone) above the 24th multiple.*
+
 ## 3. The training data
 
 The networks learn from **MAESTRO v3**, a public collection of about 200 hours of piano
@@ -103,6 +107,18 @@ points, instead of being learned from scratch (scripts in `analysis/`, results i
   remaining sound is mostly the hall. Its decay rate gives the reverberation time per frequency
   band and year: 1.5–2.4 seconds from 250 Hz to 4 kHz.
 
+![Measured tuning and inharmonicity per key](img/tuning.png)
+
+*Measured tuning and inharmonicity. Left: the pianos are tuned about 12 cents flat in the low bass and 5 cents sharp in the high treble, compared with exact equal temperament. Above C7 there are too few clean notes to measure, so the curves are extended in a straight line. Right: B grows about fiftyfold from the middle of the keyboard to the top, so treble partials stretch much more.*
+
+![Measured left/right phase of every partial](img/stereo_phase.png)
+
+*The measured left/right phase difference for each key and partial in the 2011 recordings. Neighbouring cells differ a lot, but each cell was consistent from note to note (median consistency 0.9 on a 0–1 scale). The oscillators use this table directly. Gray: not enough clean notes in that year, so a value pooled over the years or taken from neighbouring keys is used instead.*
+
+![Reverberation time per frequency band](img/reverb.png)
+
+*Reverberation time measured after key releases. Across the middle of the range, the halls take about 1.7–2.2 seconds to fall by 60 dB. The bass rings longer.*
+
 ## 4. Describing sound to a network: frames and the filter bank
 
 The tone network doesn't work on individual audio samples (48,000 per second per channel). It works
@@ -122,6 +138,10 @@ Because the filters' exact frequency response is known, a pure tone of known fre
 can be placed into these frames exactly. The tone network uses that to show its partials to the
 training loss (section 7).
 
+![Response of nine filter-bank bands](img/filterbank.png)
+
+*The frequency response of nine neighbouring bands around A4. Each band peaks on its own quarter-tone and overlaps its neighbours, so a tone between two bands still shows up clearly in both.*
+
 ## 5. From MIDI to network inputs
 
 Every 2 ms, the MIDI state becomes 355 numbers: 4 per key and 3 for the pedals.
@@ -139,6 +159,10 @@ represented.
 The logarithmic time code gives fine detail right after an event, when the sound changes fastest,
 and coarse detail later. Since it is computed at the end of each frame, it also tells the network
 *where inside* the 2 ms frame a key was struck.
+
+![The time code curve](img/time_code.png)
+
+*The time code. Half of its range covers the first 50 ms after an event, when the sound changes fastest.*
 
 ## 6. The building block: a gated recurrent layer
 
@@ -186,6 +210,10 @@ These go through 4 gated recurrent layers (96 channels each). Every 2 ms the ham
 3. **Knock amplitudes:** 8 numbers that scale 8 learned broadband spectra (the "knocks"), shared
    by all keys: the thump of the key bed and the mechanics.
 
+![Partial envelopes of C4 from the tone network](img/envelopes.png)
+
+*What the tone network produces for one note: C4 struck at velocity 76, held 1.5 s, then released. Each partial jumps up at the hammer strike (the fundamental keeps growing for about 0.2 s), then decays at its own rate, and the higher partials die away faster. After the release, the decay speeds up. The network learned from hall recordings, so the sound after a release includes the hall's echo.*
+
 ### 7.2 The body path: the pedals
 
 A second, smaller network (2 layers, 32 channels) sees only the 3 pedals and how fast they change.
@@ -208,6 +236,10 @@ The string bank models all 88 × 32 partials as small energy stores:
 
 Pressing the pedal and playing a chord then makes the other strings ring along at their own
 partials, as in a real piano.
+
+![Sympathetic ringing with and without the pedal](img/sympathetic.png)
+
+*The string bank at work: a C major chord is held for 0.3 s, and the plot shows the total sound of the 84 strings that were *not* played. With the pedal up (gray), they pick up a little energy while the chord sounds, then their dampers silence them. With the pedal down (blue), they keep ringing along, about 25 dB louder after one second and 50 dB louder after two.*
 
 ### 7.4 Tuning, stereo and the recording
 
@@ -237,6 +269,10 @@ held-out recordings the error is about 3.2 dB per band and frame.
 Training on frames instead of audio has a big advantage. The network is judged on *how much*
 energy is at each frequency, not on matching the exact waveform, which is unpredictable anyway.
 The exact waveform is the oscillators' job.
+
+![Real filter-bank frames vs the tone network's prediction](img/frames.png)
+
+*Five seconds of a held-out recording (Scriabin, *Fragilité*, 2009), as filter-bank frames. Top: the real recording. Bottom: the tone network's prediction from the MIDI alone. The partials, their decays and the attacks line up. The real recording has more diffuse energy between the partials and in the low bass: that's the noise and the hall.*
 
 ## 8. Turning partials into sound: the oscillators
 
@@ -296,6 +332,10 @@ The steady background doesn't need fine timing, so it doesn't need a sample-rate
 
 The plugin's **"Room & noise"** control scales this branch only, from 100% (as learned) down to 0
 (silent). The hammer and key sounds are not affected.
+
+![Real audio vs Neural Piano and its three parts](img/parts.png)
+
+*The same five seconds as rendered by the plugin's engine, taken apart (rendered from the same MIDI). The oscillators carry all the pitched content and nothing else; nothing at all above about 8 kHz. The hammer-and-key branch makes the short broadband bursts at each note. The room branch makes a steady background, including the faint hum lines of the hall.*
 
 ### 9.3 How it was trained
 
