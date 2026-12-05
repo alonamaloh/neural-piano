@@ -126,3 +126,30 @@ starts quieter; attacks are untouched (the single residual's control muffles the
 Follow-up: in any further two-branch training, penalize mechanical-branch energy away from attacks
 (e.g. its output >150 ms after the last onset/release with no keys moving) and run the separation test
 at each validation, keeping the best checkpoint that passes.
+
+2026-12-05, item 4 DECISION (room fine-tune runs/s1_osc_05, 10000 steps): PASSES.
+Frame error 3.176 dB (s1_osc_04: 3.186). After a release at 1.2 s (velocity 76, pedal up, 2011):
+  C4 at 2.0 s: dry -82.8 dB, dry+tail -58.0, old model -60.0;  C2: -81.0 / -55.4 / -58.8;  C6: -84.8 / -77.3 / -79.2.
+The dry partials now die ~25 dB faster than before; dry + learned tail matches the old (hall-baked)
+model within ~1-4 dB. Learned RT60 (median over years): 3.6 s at 40 Hz falling to 1.5-1.7 s from 400 Hz
+to 4 kHz, ~1.8 s above. The tail level barely moved from its start (-5.3 dB, range -6.2..-4.8 over
+years and bands): the fit got the split from the dry decay, not from the level - fine for a Reverb
+control (100% = as learned), but per-year level differences are not trustworthy.
+Next: C++ wet oscillators (room_render.py's scheme: second oscillator per partial, tail power by the
+one-pole recursion at the partial's frequency, random phase per channel + slow phase walk 0.15 rad per
+frame) + "Reverb" control 0-100%. The noise network was trained on the hall-baked oscillators: with the
+new KeyNetOsc it needs re-tuning (GPU) before a release.
+Also 2026-12-05: per-band room calibration of the two-branch residual (analysis/calibrate_room.py,
+fit on 63 pieces, checked on 62): room tone before the first note, render - real, from
+-1.9/-3.5/-5.0/-2.3 dB (50-200 / 200-1k / 1k-4k / 4k-16k Hz) to -2.4/-2.2/-1.3/-0.8 dB with the
+engine. Attacks still untouched by Room & noise. Below 40 Hz (outside the room branch's bands) the
+rumble stays missing. Model: runs/res2_02/ckpt_4000_cal.pt (not yet in plugin/models).
+Second calibration pass (runs/res2_02/ckpt_4000_cal2.pt, export cpp/models48_res2_cal2): engine room tone
+render - real -2.4/-1.6/-1.2/-0.4 dB (50-200/200-1k/1k-4k/4k-16k); separation unchanged (attacks 0.0 dB).
+Kept as the candidate for plugin/models (to confirm with the user).
+C++ hall tail done (engine48.h: KeyOsc optional ROOM section, OscBank wet variant, Engine::reverb; export_osc48.py
+writes ROOM when the tone model has a room). Released notes, oscillators only, Reverb 100% minus 0%:
+C4 +5.3/+15.6/+24.3 dB at 1.3/1.6/2.0 s (Python model +5.1/+15.9/+24.8); C2 +3.0/+12.5/+23.5 (+2.3/+13.3/+25.6).
+Cost (x86): oscillators 46 -> 120 us per frame with Reverb on; engine 6.0x -> 5.1x real time.
+Before a release: the noise network must be re-tuned on the dry oscillators + tail (GPU, ~1 h), and the
+plugin gets a "Reverb" parameter (0-150%). Old model files (no ROOM section) load and run as before (CHECK OK).

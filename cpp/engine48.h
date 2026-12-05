@@ -36,6 +36,9 @@ struct KeyOsc {
     int n_years = 1, year = 0;
     std::vector<int> years;
     Buf all_bias, all_eq, all_gain, all_freq, all_dph;
+    // optional (ROOM section): the learned hall tail per partial, a = decay per frame, g = feed, [nc][88 * P]
+    bool has_room = false;
+    Buf all_room_a, all_room_g, room_a, room_g;
 
     explicit KeyOsc(const std::string& path) { Reader r(path); load(r); }
     KeyOsc(const void* data, size_t n) { Reader r(data, n); load(r); }
@@ -49,6 +52,10 @@ struct KeyOsc {
         std::memcpy(gain.p, all_gain.p + static_cast<size_t>(y) * KP * nc, 4 * KP * nc);
         std::memcpy(freq.p, all_freq.p + static_cast<size_t>(y) * KP, 4 * KP);
         std::memcpy(dph.p, all_dph.p + static_cast<size_t>(y) * KP, 4 * KP);
+        if (has_room) {
+            std::memcpy(room_a.p, all_room_a.p + static_cast<size_t>(y) * nc * KP, 4 * nc * KP);
+            std::memcpy(room_g.p, all_room_g.p + static_cast<size_t>(y) * nc * KP, 4 * nc * KP);
+        }
     }
 
     void load(Reader& r) {
@@ -90,6 +97,13 @@ struct KeyOsc {
         all_gain = to_buf(r.tensor(n_years * KP * nc)); kp = to_buf(r.tensor(static_cast<size_t>(J) * KP));
         all_freq = to_buf(r.tensor(n_years * KP)); all_dph = to_buf(r.tensor(n_years * KP));
         gain = Buf(KP * nc); freq = Buf(KP); dph = Buf(KP);
+        if (r.pos + 4 <= r.size) {
+            char m2[4];
+            r.read(m2, 1, 4);
+            if (std::memcmp(m2, "ROOM", 4) != 0) throw std::runtime_error("unknown section in KeyNetOsc file");
+            all_room_a = to_buf(r.tensor(n_years * nc * KP)); all_room_g = to_buf(r.tensor(n_years * nc * KP));
+            room_a = Buf(nc * KP); room_g = Buf(nc * KP); has_room = true;
+        }
         set_year(0);
         qblocks.resize(nb_blk);
         for (int i = 0; i < nb_blk; ++i) qblocks[i].from(blocks[i], 88);
@@ -507,12 +521,21 @@ struct OscBank {
     std::vector<double> omega, pr, pi, wr96, wi96;     // exact phasor at frame start (double), rotation per frame
     std::vector<float> wr1, wi1;                       // rotation per sample
     std::vector<float> cd, sd, a_prev;     // stereo phase cos/sin; previous amplitudes [nc][n]
+    std::vector<float> walk_e;             // wet: this frame's phase step per partial
     Buf zr, zi, wr, wi, aL, dL, aR, dR, aI, dI, accL, accR;
     long frames = 0;
-    OscBank(const KeyOsc& m, int hop_) : P(m.P), nc(m.nc), hop(hop_), sr(m.sr) {
+    // wet = true: the hall tail's oscillators. Same frequencies, but a random left/right phase per partial,
+    // a random start phase, and a slow random walk of the phase (std WANDER radians per frame, spread evenly
+    // over the frame), so the tail is diffuse and adds in power to the dry partial (room_render.py).
+    bool wet = false;
+    uint64_t rng = 0x9E3779B97F4A7C15ull;
+    static constexpr float WANDER = 0.15f;
+    float uni() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return static_cast<float>(rng >> 40) * (1.0f / 16777216.0f); }
+    float gauss() { return (uni() + uni() + uni() + uni() - 2.0f) * 1.7320508f; }      // approx. N(0, 1)
+    OscBank(const KeyOsc& m, int hop_, bool wet_ = false) : P(m.P), nc(m.nc), hop(hop_), sr(m.sr), wet(wet_) {
         const size_t n = static_cast<size_t>(88) * P;
         for (size_t kh = 0; kh < n; ++kh) idx.push_back(static_cast<int>(kh));
-        ok.assign(n, 0); omega.assign(n, 0.0); wr96.assign(n, 1.0); wi96.assign(n, 0.0);
+        ok.assign(n, 0); omega.assign(n, 0.0); wr96.assign(n, 1.0); wi96.assign(n, 0.0); walk_e.assign(n, 0.0f);
         wr1.assign(n, 1.0f); wi1.assign(n, 0.0f); cd.assign(n, 1.0f); sd.assign(n, 0.0f);
         pr.assign(n, 1.0); pi.assign(n, 0.0);
         a_prev.assign(static_cast<size_t>(nc) * n, 0.0f);
@@ -529,11 +552,14 @@ struct OscBank {
             omega[j] = tau * m.freq[kh] / sr;
             wr96[j] = std::cos(hop * omega[j]); wi96[j] = std::sin(hop * omega[j]);
             wr1[j] = static_cast<float>(std::cos(omega[j])); wi1[j] = static_cast<float>(std::sin(omega[j]));
-            cd[j] = std::cos(m.dph[kh]); sd[j] = std::sin(m.dph[kh]);
+            const float ph = wet ? tau * static_cast<float>(((kh * 2654435761u) >> 8) & 0xFFFF) / 65536.0f : m.dph[kh];
+            cd[j] = std::cos(ph); sd[j] = std::sin(ph);
         }
     }
     void reset() {
         std::fill(pr.begin(), pr.end(), 1.0); std::fill(pi.begin(), pi.end(), 0.0);
+        if (wet)
+            for (size_t j = 0; j < idx.size(); ++j) { const double ph = tau * uni(); pr[j] = std::cos(ph); pi[j] = std::sin(ph); }
         std::fill(a_prev.begin(), a_prev.end(), 0.0f);
     }
     // set the 'previous' amplitudes without producing sound (for the check)
@@ -556,6 +582,12 @@ struct OscBank {
             if (ok[j] && std::max(std::max(A0, A1), std::max(p0, p1)) > 1e-7f) {
                 zr[K] = static_cast<float>(pr[j]); zi[K] = static_cast<float>(pi[j]);
                 wr[K] = wr1[j]; wi[K] = wi1[j];
+                if (wet) {                                                     // this frame's phase step, spread per sample
+                    const float e = WANDER * gauss() * inv;
+                    const float c = 1.0f - 0.5f * e * e;
+                    wr[K] = wr1[j] * c - wi1[j] * e; wi[K] = wr1[j] * e + wi1[j] * c;
+                    walk_e[j] = e * hop;
+                }
                 // right channel: A1 Re(z e^{i dph}) = (A1 cd) zr - (A1 sd) zi
                 aL[K] = p0; dL[K] = (A0 - p0) * inv;
                 aR[K] = p1 * cd[j]; dR[K] = (A1 * cd[j] - p1 * cd[j]) * inv;
@@ -563,6 +595,11 @@ struct OscBank {
                 ++K;
             }
             double nr = pr[j] * wr96[j] - pi[j] * wi96[j], ni = pr[j] * wi96[j] + pi[j] * wr96[j];
+            if (wet && walk_e[j] != 0.0f) {                                    // the same phase step on the exact phasor
+                const double e = walk_e[j], c = std::cos(e), s1 = std::sin(e);
+                const double tr = nr * c - ni * s1; ni = nr * s1 + ni * c; nr = tr;
+                walk_e[j] = 0.0f;
+            }
             double g = 1.5 - 0.5 * (nr * nr + ni * ni);                       // keep |z| = 1
             pr[j] = nr * g; pi[j] = ni * g;
         }
@@ -601,8 +638,10 @@ struct Engine {
     KeyOscStream ks;
     ResStream rs;
     AmbStream as;
-    OscBank ob;
+    OscBank ob, wb;                     // dry partials; hall tail (wet) partials, if the model has a ROOM section
     MidiState midi;
+    Buf wx, wq, wosc;                   // tail state X and tail power per partial [nc][88 * P]; wet audio
+    float reverb = 1.0f;                // "Reverb" (0..1.5): amplitude of the hall tail
     Buf f, res, osc;
     std::vector<Event> q;               // ring buffer of pending events (times in engine seconds)
     size_t qh = 0, qt = 0;
@@ -620,21 +659,25 @@ struct Engine {
     float env = 0.0f; int hold = 0;
 
     Engine(const void* ko_data, size_t ko_n, const void* res_data, size_t res_n, uint64_t seed = 0)
-        : ko(ko_data, ko_n), rv(res_data, res_n), ks(ko), rs(rv, seed), as(rv, seed), ob(ko, HOP), f(MidiState::N_FEATURES + 8),
+        : ko(ko_data, ko_n), rv(res_data, res_n), ks(ko), rs(rv, seed), as(rv, seed), ob(ko, HOP), wb(ko, HOP, true), f(MidiState::N_FEATURES + 8),
           res(2 * HOP), osc(2 * HOP), q(QCAP) { init(); }
     Engine(const std::string& ko_path, const std::string& res_path, uint64_t seed = 0)
-        : ko(ko_path), rv(res_path), ks(ko), rs(rv, seed), as(rv, seed), ob(ko, HOP), f(MidiState::N_FEATURES + 8),
+        : ko(ko_path), rv(res_path), ks(ko), rs(rv, seed), as(rv, seed), ob(ko, HOP), wb(ko, HOP, true), f(MidiState::N_FEATURES + 8),
           res(2 * HOP), osc(2 * HOP), q(QCAP) { init(); }
     void init() {
         D = (rv.L - 1) / 2;
         dL.assign(D + HOP, 0.0f); dR.assign(D + HOP, 0.0f);
         amb = Buf(2 * HOP); ambd.assign(2 * (D + HOP), 0.0f);
         if (rv.two) ks.want_xo = true;                      // the ambient branch reads the whole predicted frame
+        const size_t n = static_cast<size_t>(ko.nc) * 88 * ko.P;
+        wx = Buf(n); wq = Buf(n); wosc = Buf(2 * HOP);
+        wb.reset();
     }
+    bool has_reverb() const { return ko.has_room; }
 
     int n_years() const { return ko.n_years; }
     int year_label(int i) const { return ko.years[i]; }
-    void set_year(int y) { ko.set_year(y); ob.set_year(ko); }
+    void set_year(int y) { ko.set_year(y); ob.set_year(ko); wb.set_year(ko); }
     int latency() const { return D; }                     // samples at 48 kHz
     double time() const { return frame * (HOP / static_cast<double>(SR)); }
 
@@ -650,7 +693,8 @@ struct Engine {
     void all_notes_off(double t) { for (int k = 0; k < 88; ++k) note_off(t, k); for (int p = 0; p < 3; ++p) pedal(t, p, 0.0f); }
 
     void reset() {
-        ks.reset(); rs.reset(); as.reset(); ob.reset(); midi = MidiState(); gate = 0.0f;
+        ks.reset(); rs.reset(); as.reset(); ob.reset(); wb.reset(); midi = MidiState(); gate = 0.0f;
+        std::fill(wx.p, wx.p + wx.n, 0.0f);
         std::fill(ambd.begin(), ambd.end(), 0.0f);
         std::fill(dL.begin(), dL.end(), 0.0f); std::fill(dR.begin(), dR.end(), 0.0f);
         qh = qt = 0; frame = 0; dpos = 0; env = 0.0f; hold = 0;
@@ -692,6 +736,17 @@ struct Engine {
         }
         if (timing) c = std::chrono::steady_clock::now();
         ob.frame(ks.qc.p, osc.p);
+        if (ko.has_room) {                                    // hall tail: X(t) = a X(t-1) + g q(t), tail(t) = a X(t-1)
+            const float r2 = reverb * reverb;
+            const size_t n = wx.n;
+            for (size_t i = 0; i < n; ++i) {
+                const float ax = ko.room_a[i] * wx[i];
+                wq[i] = r2 * ax;
+                wx[i] = ax + ko.room_g[i] * ks.qc[i];
+            }
+            wb.frame(wq.p, wosc.p);
+            for (int i = 0; i < 2 * HOP; ++i) osc[i] += wosc[i];
+        }
         if (timing) {
             d = std::chrono::steady_clock::now();
             t_ko += std::chrono::duration<double>(b - a).count();

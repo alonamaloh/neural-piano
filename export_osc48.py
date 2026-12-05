@@ -92,6 +92,17 @@ def export_ko(ck, path, year):
         write_tensor(f, torch.tensor([sd["ped_c"].item(), math.exp(sd["ped_logw"].item())]))
         write_tensor(f, gain); write_tensor(f, kp)                                 # [88, P, nc], [J, 88, P]
         write_tensor(f, f_year); write_tensor(f, torch.tensor(dph, dtype=torch.float32))
+        if getattr(net, "room", False):
+            # optional section: the learned hall tail per year, channel and partial (room_render.py / Engine wet bank)
+            from room_render import partial_room
+            with torch.no_grad():
+                ra, rg = [], []
+                for y in range(ny):
+                    a, g_ = net.room_params(torch.tensor([y]), 1, "cpu")               # [1, nc, nb]
+                    pa, pg = partial_room(a, g_, f_year[y][None])                       # [1, nc, 88, P]
+                    ra.append(pa[0]); rg.append(pg[0])
+            f.write(b"ROOM")
+            write_tensor(f, torch.stack(ra).contiguous()); write_tensor(f, torch.stack(rg).contiguous())   # [ny, nc, 88, P]
     return net, yi
 
 
