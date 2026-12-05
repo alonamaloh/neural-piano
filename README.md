@@ -12,53 +12,40 @@ recordings. MIDI in, stereo audio out.
   of Yamaha Disklavier concert recordings, with their exact MIDI.
 - **Runs in real time on a laptop CPU.** It uses about half of one core of an Apple M2 at 48 kHz.
 
-## Install on a Mac
+## Download
 
-You build the plugin from source. It takes about 10 minutes, most of it waiting.
+| your computer | download | contains |
+|---|---|---|
+| Mac with Apple silicon (M1, M2, M3, M4…) | [NeuralPiano-mac-arm64.zip](https://github.com/alonamaloh/neural-piano/releases/latest/download/NeuralPiano-mac-arm64.zip) | AU, VST3, standalone app |
+| Windows 10/11, 64-bit | [NeuralPiano-windows-x64.zip](https://github.com/alonamaloh/neural-piano/releases/latest/download/NeuralPiano-windows-x64.zip) | VST3, standalone app |
+| Linux, x86-64 | [NeuralPiano-linux-x64.zip](https://github.com/alonamaloh/neural-piano/releases/latest/download/NeuralPiano-linux-x64.zip) | VST3, standalone app |
 
-1. Install Apple's command-line tools (compiler and git):
+All versions and their notes: [Releases](https://github.com/alonamaloh/neural-piano/releases).
+Windows and Linux need a processor with AVX2 (almost any PC from 2015 on). Intel Macs: build from
+source (below).
 
-       xcode-select --install
+## Install
 
-2. Install CMake from <https://cmake.org/download/>, or with Homebrew: `brew install cmake`.
-3. Get the code, including the SIMDe submodule:
+Unzip the download. Each zip also has an `INSTALL.txt` with these steps.
 
-       git clone --recursive https://github.com/alonamaloh/neural-piano.git
-       cd neural-piano/plugin
+**Mac**
 
-4. Build:
+1. Copy the plugins (in Finder, Cmd+Shift+G opens a folder by its path):
+   - `Neural Piano.component` → `~/Library/Audio/Plug-Ins/Components/` (AU: Logic, GarageBand, REAPER)
+   - `Neural Piano.vst3` → `~/Library/Audio/Plug-Ins/VST3/` (VST3: REAPER, Ableton Live, Cubase, …)
+2. macOS blocks plugins that aren't signed by a paid Apple developer account. Open Terminal and
+   run this once:
 
-       cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
-       cmake --build build --config Release -j 8
+       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Neural Piano.vst3" ~/Library/Audio/Plug-Ins/Components/"Neural Piano.component"
 
-   The first step downloads [JUCE](https://juce.com), the plugin framework (about a minute).
-   For an Intel Mac, use `-DCMAKE_OSX_ARCHITECTURES=x86_64`.
+3. Restart your music program, or make it rescan its plugins.
 
-5. The build installs the plugins by itself:
+**Windows:** copy the `Neural Piano.vst3` folder into `C:\Program Files\Common Files\VST3\` and
+restart your music program. The standalone `Neural Piano.exe` runs without one; Windows may warn
+about an unknown publisher: click "More info", then "Run anyway".
 
-   | file | format | for |
-   |---|---|---|
-   | `~/Library/Audio/Plug-Ins/Components/Neural Piano.component` | AU | Logic, GarageBand, REAPER |
-   | `~/Library/Audio/Plug-Ins/VST3/Neural Piano.vst3` | VST3 | REAPER, Ableton Live, Cubase, … |
-
-   There is also a standalone app in `plugin/build/NeuralPiano_artefacts/Release/Standalone/`.
-
-6. Optional check of the AU version: `auval -v aumu Npn1 Nrpn` should end with
-   `AU VALIDATION SUCCEEDED`.
-
-### Sharing the built plugin with a friend
-
-Send the two files from step 5. The friend copies them into the same two folders. macOS blocks
-plugins that aren't signed by a paid Apple developer account. So the friend also runs this once in
-Terminal:
-
-    xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Neural Piano.vst3" ~/Library/Audio/Plug-Ins/Components/"Neural Piano.component"
-
-## Linux and Windows
-
-The same CMake steps build a VST3 and a standalone app on Linux; that is tested. On Intel and AMD
-processors the plugin needs AVX2 (any PC from about 2015 on). Windows (Visual
-Studio 2022) should work, but is not tested yet.
+**Linux:** `mkdir -p ~/.vst3 && cp -r "Neural Piano.vst3" ~/.vst3/`, then restart your music
+program. The standalone app is `./Neural Piano`.
 
 ## Using it
 
@@ -73,6 +60,22 @@ Load "Neural Piano" as an instrument on a track and play, or drop one of the MID
 
 The plugin runs at 48 kHz inside and converts to your session's rate. It reports about 1 ms of
 latency, which your DAW compensates for.
+
+## Build from source
+
+Needs a C++17 compiler, git and [CMake](https://cmake.org/download/). On a Mac, install Apple's
+command-line tools first: `xcode-select --install`.
+
+    git clone --recursive https://github.com/alonamaloh/neural-piano.git
+    cd neural-piano/plugin
+    cmake -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --config Release -j 8
+
+The first step downloads [JUCE](https://juce.com), the plugin framework (about a minute). On a Mac,
+add `-DCMAKE_OSX_ARCHITECTURES=arm64` (Apple silicon) or `=x86_64` (Intel) to the first `cmake`
+line; on Windows, add `-A x64 -T ClangCL` (Visual Studio with its Clang tools). The build installs
+the plugins into the usual folders by itself. On a Mac, `auval -v aumu Npn1 Nrpn` should then end
+with `AU VALIDATION SUCCEEDED`.
 
 ### Speed test (no DAW needed)
 
