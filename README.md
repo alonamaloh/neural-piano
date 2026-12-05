@@ -56,7 +56,8 @@ Terminal:
 
 ## Linux and Windows
 
-The same CMake steps build a VST3 and a standalone app on Linux; that is tested. Windows (Visual
+The same CMake steps build a VST3 and a standalone app on Linux; that is tested. On Intel and AMD
+processors the plugin needs AVX2 (any PC from about 2015 on). Windows (Visual
 Studio 2022) should work, but is not tested yet.
 
 ## Using it
@@ -80,7 +81,8 @@ From `plugin/`:
     c++ -std=c++17 -O3 -I../cpp -I../cpp/third_party/simde ../cpp/test_core.cpp -o np_bench
     ./np_bench models/ko.bin models/res.bin ../examples/midi/chopin_events.bin /tmp/out.wav 48000 --block 512 --seconds 30
 
-It prints how many times faster than real time it runs. Below 1.0x means crackles.
+On an Intel or AMD PC, add `-mavx2 -mfma -mf16c` after `-O3`. It prints how many times faster
+than real time it runs. Below 1.0x means crackles.
 
 ## How it was made
 
