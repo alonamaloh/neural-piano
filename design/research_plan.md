@@ -1,0 +1,109 @@
+# Research plan (from 2026-12-04)
+
+Goal: a playable piano plugin (AU/VST3, Mac M2 + x86) that sounds like the MAESTRO
+recordings, with controls for a cleaner, drier piano: "Noise" (hiss/air/steady background)
+and "Reverb" (the hall's echo), plus enough CPU headroom on the M2.
+
+## Work items, in order, with how each is decided
+
+1. **EQ fix + residual relearn** (running). Done when runs/res48_02 reaches step 24000; the
+   plugin package is re-exported automatically. Check: chain scores at least as good as before
+   (corr >= 0.70, dB err <= 3.95, line heights near real 19.8/21.2/21.7).
+
+2. **Two-branch residual** (runs/res2_01 distill -> runs/res2_02 fine-tune; resid2.py).
+   Mechanical branch (64 ch, ~4x cheaper sample-rate part) + ambient branch (filtered noise).
+   Decision after phase 2: adopt if the chain is within ~0.01 corr / 0.1 dB of res48_02 at
+   step 24000 and the ambient branch clearly carries the steady background (between-note
+   residual drops >= 10 dB with Noise at 0 while note attacks stay within 1 dB). Otherwise keep
+   the single residual and the floor-scaling Noise control.
+   C++: mechanical branch = ResVoc with other sizes + gate; ambient = frame-rate MLP + 24
+   biquad band-noise generators. Plugin: "Noise" scales the ambient branch.
+
+3. **Hall reverb measurement** (CPU). From MAESTRO key releases (damper drops, no sustain
+   pedal, no other notes nearby): decay rate per frequency band per year after the strings stop.
+   Decide: if the late decay is consistent within a year and smooth across frequency (room-like),
+   go to 4; if it varies wildly by note/key, the "room" is not separable this way: stop there.
+
+4. **Learnable room / "Reverb" control** (GPU, only if 3 passes). KeyNetOsc predicts DRY partial
+   powers and noise; the wet frames = dry + dry convolved (per bin, causal, frame domain) with a
+   per-year room energy envelope (decay smooth across frequency). Fine-tune KeyNetOsc through it.
+   Check: after key releases the dry output decays much faster than the wet; frame error stays
+   within ~0.05 dB of s1_osc_04. C++: a stereo late-reverb (FFT convolution with an exponentially
+   decaying noise response per band) after the dry sound; "Reverb" 0-150%.
+
+5. **Two-core engine** (CPU, any time). KeyNetOsc + oscillators on one thread, residual on another,
+   one frame (2 ms) of extra latency. Adopt if the M2 speed test improves >= 1.3x with no
+   dropouts; real-time thread priorities on macOS.
+
+6. **MAPS** (when the user can download ENSTDkCl/ENSTDkAm: Zenodo blocks this machine).
+   Measure the Disklavier MIDI->audio delay per velocity (onset detection), correct the MIDI,
+   add as new "Recording" choices (fine-tune with embeddings); also the dry reference for 4.
+
+Not doing: plain WPE (it cannot tell a sustained string from the hall; see the discussion of
+2026-12-04), BiVib (single notes, binaural), MAPS software pianos.
+
+## Log
+(results and decisions get appended here)
+
+2026-12-04, item 3 (analysis/fit_reverb.py, 500 release moments with nothing held, pedal up):
+RT60 from 250 Hz to 4 kHz is 1.5-2.4 s in most years, fairly consistent within a year and smooth
+across bands (hall-like). 125-250 Hz: 2.6-12 s and very scattered (bass strings / soundboard /
+room modes still ringing after release). 4-8 kHz: too few fits (decays into the noise floor).
+2013 is an outlier (0.9-1.4 s at 0.5-4 kHz, very long bass), matching its unusual L/R balance.
+Decision: passes for the mid bands -> item 4 goes ahead; the room model gets a free low-frequency
+decay (not tied to the mid-band smoothness) and is checked per year.
+
+2026-12-04, item 2 C++: RES2 file (export_osc48.export_res2), AmbStream (24 biquad band-noise
+generators + frame-rate MLP), gate on the mechanical branch's sub-bands. Check with an untrained
+two-branch model: mechanical audio within 2e-7, ambient band amplitudes within 0.01 dB. Speed on the
+Chopin (x86, int16): residual 373 -> 158 us per frame, whole engine 3.8x -> 4.8x real time.
+
+2026-12-04, data: SMD v2 (zenodo 13753319): real Yamaha Disklavier grand (DCFIIISM4PRO), student
+performances of full pieces, two cardioid microphones over the piano in a studio (drier than the
+MAESTRO halls), 44.1 kHz stereo, MIDI recorded by the Disklavier itself (not played back), v2 restores
+sustain/soft pedal (v1 lost them), CC BY-NC-SA 3.0, one 3.2 GB zip. Preferred over MAPS ENSTDk for a
+studio/dry "Recording" choice: real grand, real performances, recorded MIDI (alignment like MAESTRO's,
+still to be verified by onset detection). Needs a download by the user (Zenodo blocks this machine).
+
+2026-12-04: SMD v2 is downloading (the user's wget works where curl from here was blocked); a script
+(data/smd_raw/wait_unpack.sh) verifies the md5 and unpacks it. SMD plan (item 6, with SMD instead of
+MAPS): convert to 48 kHz stereo like data/maestro48s (data/smd48, ~10% held out); check MIDI/audio
+alignment by onset detection; precompute its spectrograms on the CPU while the GPU trains; measure its
+tuning, stereo phase and room; add "SMD" as a new Recording choice (graft a new row into every per-year
+table: year vector, EQ, L/R balance, tuning, phase, room), fine-tune KeyNetOsc and the residual on
+MAESTRO + SMD with SMD oversampled.
+
+2026-12-04: considered pre-cleaning training targets (dereverberation, or gating release tails below
+-60 dB, as some piano-model developers do). Not adopted: the ambient branch and the learnable room
+separate noise and hall by construction and stay adjustable; cleaning the targets would remove real
+sustain and sympathetic ringing (they look like reverb) irreversibly. Fallback for item 4 only: if
+"Reverb 0%" still sounds roomy, try a light cleanup of the SMD (close-miked) targets.
+
+2026-12-04, SMD: md5 verified, unpacked (50 pieces, 4.72 h, 45 with sustain-pedal data; the others are
+Bach without pedal). Converted to data/smd48 (48 kHz stereo; validation: the first Beethoven, Chopin,
+Liszt and Mozart piece). Alignment (analysis/smd_prepare.py align, onset detection): audio attack peaks
+come +5 ms after the MIDI onsets per piece (range -10..+15), +10/+5/+3/+4 ms by velocity band, the same
+as MAESTRO's control (+5 ms; +8/+6/+4/+3). Decision: no MIDI correction needed for SMD.
+
+2026-12-04, SMD tables (analysis/smd_tables.py -> data/tuning/smd_tables.npz): 653 isolated notes,
+54 keys: tuned ~+6 cents sharper than MAESTRO in the middle (A4 ~ 442 Hz), B x1.10 (different grand).
+Stereo phase consistency 0.77 (close microphones), 36% of (key, partial) measured directly, rest filled
+from neighbours. Room from only 23 release moments: RT60 ~1.3 s at 0.5-2 kHz (halls: ~1.9 s), long bass.
+So SMD is drier than MAESTRO but not dry: the learnable room is still needed for a dry setting.
+
+2026-12-04, audio reverb (room_render.py): one "wet" oscillator per partial, power following the room's
+tail recursion on that partial's dry power, own random phase per channel plus a slow random phase walk.
+Test (C4 held then released, RT60 1.9 s, tail level 0.3): after release the tail is 4-8 dB above dry
+alone, as intended. While held, dry and wet interfere (same frequency), so their sum is +-1 dB off the
+"powers add" assumption of training (5-note chord, 4 random draws). A faster walk (0.5 rad/frame) averages
+that to +-0.4 dB but widens each line to ~20 Hz (bass partials are 1-2 Hz apart). Decision: keep 0.15
+rad/frame (~1.8 Hz wide, about a real decaying line's width); the +-1 dB per-note colour is what a real
+room does too. Next: C++ version and the "Reverb" slider, once the room fine-tune gives per-year a, g.
+
+2026-12-04, item 7 (new, CPU): pitched lines in the residual's output as a diagnostic of the oscillators.
+Render oscillators and residual separately on validation clips; high-resolution STFT of the residual;
+at each active partial (key, h, time since onset, velocity, year) measure line power above the local
+noise floor, and its phase relation to the oscillator there (in phase: oscillator too quiet; opposite:
+too loud; shifted: pitch error). Also list strong residual lines NOT at any partial (phantom partials
+at sums of partial frequencies, longitudinal string modes, soundboard modes): real physics the
+oscillators lack. Use: a map of where KeyNetOsc is wrong, and candidates for new oscillator features.

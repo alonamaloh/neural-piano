@@ -1,0 +1,295 @@
+"""Train the two-branch residual (resid2.py) on top of the frozen KeyNetOsc and its oscillators.
+
+Phase 1, --distill TEACHER: the two branches learn to reproduce a trained single residual net
+(train_resid48.py checkpoint) from the split inputs. Spectral losses against the teacher's audio;
+no real audio needed (MIDI only), no oscillators.
+Phase 2 (no --distill): oscillators + mechanical + ambient against the real recordings, with the
+gan48 losses and judges (from --init-judges, e.g. the teacher's checkpoint).
+
+    python3 train_resid2.py --stage1 runs/s1_osc_04/ckpt_10000.pt --distill runs/res48_02/ckpt_24000.pt --out runs/res2_01 --steps 6000
+    python3 train_resid2.py --stage1 runs/s1_osc_04/ckpt_10000.pt --init runs/res2_01/ckpt.pt --init-judges runs/res48_02/ckpt_24000.pt --out runs/res2_02
+"""
+import argparse
+import copy
+import csv
+import json
+import os
+import queue
+import random
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import soundfile as sf
+import torch
+
+import stage1
+from gan import d_loss, fm_loss, g_adv_loss, stft_loss
+from gan48 import HOP, SR, SUB_HOP, STFT_SIZES48, Discriminators48, Vocoder48, bank48, lrms, norm_frames48, stereo_losses, band_loss48
+from midi_features import collate_events
+from resid2 import AmbientBranch, MechBranch, N_BANDS, make_noise_bank
+from stage1 import build_stage1
+from train_resid48 import ChainData, keynet_parts, render_osc, level_db, EVAL_FILES, EVAL_START, EVAL_SECONDS
+
+
+@torch.no_grad()
+def stage1_all(S1, ev, year, n_frames, dev):
+    feats = stage1.frame_features({k: v.to(dev) for k, v in ev.items()}, n_frames, dev)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        pred, _, info = S1(feats, None, year, parts=True)
+    return pred.float(), {k: (v.float() if torch.is_tensor(v) else v) for k, v in info.items()}
+
+
+def band_noise(bank, B, n, gen):
+    """Random excerpts of the noise bank: [B, 2, N_BANDS, n]."""
+    L = bank.shape[-1]
+    out = []
+    for _ in range(B):
+        o = int((torch.rand(1, device=gen.device, generator=gen).item()) * (L - n))
+        out.append(bank[:, :, o:o + n])
+    return torch.stack(out).float()
+
+
+def run_resid2(mech_b, amb_b, info, pred, kc, n_burn, n_len, dev, bank, gen, grad=True):
+    """Mechanical + ambient audio for the burn + main part: [B, 2, n_burn + n_len] (burn without gradient)."""
+    mech, floor = info["mech"][:, kc:], info["floor"]
+    pred = pred[:, kc:]
+    B, T = mech.shape[:2]
+    floor_frames = floor.expand(B, T, -1, -1)
+    kb = n_burn // HOP
+    nz = torch.randn(B, T * SUB_HOP, mech_b.n_noise, device=dev, generator=gen)
+    bn = band_noise(bank, B, T * HOP, gen)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        with torch.no_grad():
+            sb, st_m = mech_b(mech[:, :kb], nz[:, :kb * SUB_HOP])
+        with torch.set_grad_enabled(grad):
+            sm, _ = mech_b(mech[:, kb:], nz[:, kb * SUB_HOP:], st_m)
+    m_audio = mech_b.voc.synth(torch.cat([sb, sm], -1))
+    with torch.no_grad():
+        a_burn, st_a = amb_b(floor_frames[:, :kb], pred[:, :kb], bn[..., :kb * HOP])
+    with torch.set_grad_enabled(grad):
+        a_main, _ = amb_b(floor_frames[:, kb:], pred[:, kb:], bn[..., kb * HOP:], st_a)
+    a_audio = torch.cat([a_burn, a_main], -1)
+    return m_audio, a_audio
+
+
+@torch.no_grad()
+def teacher_audio(Rt, info, kc, n_burn, dev, seed):
+    resid = info["resid"][:, kc:]
+    B, T = resid.shape[:2]
+    g = torch.Generator(device=dev).manual_seed(seed)
+    nz = torch.randn(B, T * SUB_HOP, Rt.n_noise, device=dev, generator=g)
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        sub, _ = Rt(resid, nz)
+    return Rt.synth(sub)
+
+
+@torch.no_grad()
+def eval2(S1, mech_b, amb_b, bank_lb, val, out_dir, dev, bank):
+    """The 4 fixed clips: oscillators + mechanical + ambient vs. real; also writes the parts and 'room 0'."""
+    from compare import corr
+    from analysis.osc_ceiling import sharp
+    os.makedirs(out_dir, exist_ok=True)
+    m = {k: [] for k in ("corr", "db_err", "hiss", "air", "width", "amb_share_db", "h_0.5-1k", "h_1-2k", "h_2-4k")}
+    pre, burn, ctx = bank_lb.pre_roll, 2 * SR, 8 * SR
+    kc = ctx // HOP
+    for f in EVAL_FILES:
+        a, ev, yi = val.item(f, (EVAL_START - 2) * SR, (2 + EVAL_SECONDS) * SR, pre, ctx)
+        ev = {k: torch.from_numpy(v) for k, v in collate_events([ev]).items()}
+        yr = torch.tensor([yi], device=dev)
+        n = (2 + EVAL_SECONDS) * SR
+        pred, info = stage1_all(S1, ev, yr, kc + n // HOP, dev)
+        g = torch.Generator(device=dev).manual_seed(f)
+        ma, aa = run_resid2(mech_b, amb_b, info, pred, kc, burn, EVAL_SECONDS * SR, dev, bank, g, grad=False)
+        osc = render_osc(info["q"][:, kc:], info["freqs"], n, seed=f, year=yr)
+        cut = lambda z: z[..., burn:]
+        y, real = cut(osc + ma + aa).clamp(-1, 1), torch.from_numpy(a)[None].to(dev)[..., pre + burn:]
+        for name, z in (("chain", y), ("room0", cut(osc + ma)), ("mech", cut(ma)), ("ambient", cut(aa))):
+            sf.write(os.path.join(out_dir, f"{name}_f{f}.wav"), z[0].clamp(-1, 1).T.cpu().numpy(), SR)
+        warm = torch.from_numpy(a)[None].to(dev)[..., pre + burn - SR:pre + burn]
+        Rf = norm_frames48(bank_lb, torch.cat([warm, real], -1), 1)[0, SR // HOP:].cpu().numpy()
+        Gf = norm_frames48(bank_lb, torch.cat([warm, y], -1), 1)[0, SR // HOP:].cpu().numpy()
+        m["corr"].append(np.mean([corr(Gf[:, c], Rf[:, c]) for c in range(2)]))
+        m["db_err"].append(np.abs(Gf - Rf).mean() * 3.0 * 10 / np.log(10))
+        gy, r = y[0].cpu().numpy(), real[0].cpu().numpy()
+        m["hiss"].append(np.mean([level_db(gy[c], 3000, 8000) - level_db(r[c], 3000, 8000) for c in range(2)]))
+        m["air"].append(np.mean([level_db(gy[c], 8000, 20000) - level_db(r[c], 8000, 20000) for c in range(2)]))
+        sm = lambda z: 10 * np.log10(((z[0] - z[1]) ** 2).mean() / ((z[0] + z[1]) ** 2).mean())
+        m["width"].append(sm(gy) - sm(r))
+        m["amb_share_db"].append(10 * np.log10((cut(aa) ** 2).mean().item() / max((cut(ma + aa) ** 2).mean().item(), 1e-20) + 1e-20))
+        h, _ = sharp(gy.mean(0).astype(np.float64), SR)
+        m["h_0.5-1k"].append(h[1]); m["h_1-2k"].append(h[2]); m["h_2-4k"].append(h[3])
+    return {k: float(np.mean(v)) for k, v in m.items()}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default="data/maestro48s")
+    ap.add_argument("--stage1", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--distill", help="teacher: a train_resid48.py checkpoint (phase 1)")
+    ap.add_argument("--init", help="two-branch checkpoint to start from (phase 2)")
+    ap.add_argument("--init-judges", help="checkpoint whose judges (D) to start from (phase 2)")
+    ap.add_argument("--steps", type=int, default=6000)
+    ap.add_argument("--batch", type=int, default=4)
+    ap.add_argument("--burn", type=float, default=1.0)
+    ap.add_argument("--len", type=float, default=1.0)
+    ap.add_argument("--ctx", type=float, default=4.0)
+    ap.add_argument("--lr", type=float, default=5e-4)
+    ap.add_argument("--lr-d", type=float, default=5e-5)
+    ap.add_argument("--warmup", type=int, default=200)
+    ap.add_argument("--Cs", type=int, default=64)
+    ap.add_argument("--Cf", type=int, default=96)
+    ap.add_argument("--log-every", type=int, default=50)
+    ap.add_argument("--val-every", type=int, default=1000)
+    args = ap.parse_args()
+    dev = "cuda"
+    stage1.use_data(args.data)
+    os.makedirs(args.out, exist_ok=True)
+    ckpt_path = os.path.join(args.out, "ckpt.pt")
+    distill = args.distill is not None
+    train_set, val_set = ChainData(args.data, "train"), ChainData(args.data, "validation")
+    bank_lb = bank48().to(dev)
+    pre = bank_lb.pre_roll
+    n_burn, n_len, ctx = int(args.burn * SR), int(args.len * SR), int(args.ctx * SR)
+
+    ck1 = torch.load(args.stage1, map_location=dev, weights_only=False)
+    S1 = build_stage1(ck1["config"], checkpoint=False).to(dev).eval().requires_grad_(False)
+    S1.load_state_dict(ck1["ema"], strict=False)
+    mech_b = MechBranch(Cf=args.Cf, Cs=args.Cs).to(dev)
+    amb_b = AmbientBranch().to(dev)
+    params = list(mech_b.parameters()) + list(amb_b.parameters())
+    opt = torch.optim.AdamW(params, lr=args.lr, betas=(0.8, 0.99), weight_decay=0.0)
+    Rt = None
+    if distill:
+        ckt = torch.load(args.distill, map_location=dev)
+        Rt = Vocoder48(**{k: v for k, v in ckt["config"].items() if k != "cond"}, checkpoint=False).to(dev).eval().requires_grad_(False)
+        Rt.load_state_dict(ckt["ema"])
+    D = opt_d = None
+    if not distill:
+        D = Discriminators48().to(dev)
+        opt_d = torch.optim.AdamW(D.parameters(), lr=args.lr_d, betas=(0.8, 0.99), weight_decay=0.0)
+    step = 0
+    if os.path.exists(ckpt_path):
+        ck = torch.load(ckpt_path, map_location=dev)
+        mech_b.load_state_dict(ck["mech"]); amb_b.load_state_dict(ck["amb"]); opt.load_state_dict(ck["opt"])
+        if D is not None and "D" in ck: D.load_state_dict(ck["D"]); opt_d.load_state_dict(ck["opt_d"])
+        step = ck["step"]
+        print(f"resumed at step {step}")
+    else:
+        if args.init:
+            ck = torch.load(args.init, map_location=dev)
+            mech_b.load_state_dict(ck["mech"]); amb_b.load_state_dict(ck["amb"])
+            print(f"branches from {args.init} (step {ck['step']})")
+        if D is not None and args.init_judges:
+            D.load_state_dict(torch.load(args.init_judges, map_location=dev)["D"])
+            print(f"judges from {args.init_judges}")
+    ema_m, ema_a = copy.deepcopy(mech_b).eval().requires_grad_(False), copy.deepcopy(amb_b).eval().requires_grad_(False)
+    if os.path.exists(ckpt_path):
+        ema_m.load_state_dict(ck["ema_mech"]); ema_a.load_state_dict(ck["ema_amb"])
+    ema_m.voc.checkpoint = False
+    config = dict(Cf=args.Cf, Cs=args.Cs)
+    with open(os.path.join(args.out, "args.json"), "w") as f:
+        json.dump(vars(args) | dict(config=config), f, indent=1)
+    print(f"mechanical branch {sum(p.numel() for p in mech_b.parameters()):,} params, ambient {sum(p.numel() for p in amb_b.parameters()):,}"
+          + ("" if distill else f", judges {sum(p.numel() for p in D.parameters()):,}"), flush=True)
+
+    noise_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "noise_bank.npy")
+    nb = np.load(noise_path) if os.path.exists(noise_path) else make_noise_bank(60.0, path=noise_path)
+    bank = torch.from_numpy(nb).to(dev)                                          # float16 [2, NB, L]
+
+    def save():
+        d = dict(mech=mech_b.state_dict(), amb=amb_b.state_dict(), ema_mech=ema_m.state_dict(), ema_amb=ema_a.state_dict(),
+                 opt=opt.state_dict(), step=step, config=config, stage1=args.stage1)
+        if D is not None: d |= dict(D=D.state_dict(), opt_d=opt_d.state_dict())
+        torch.save(d, ckpt_path + ".tmp"); os.replace(ckpt_path + ".tmp", ckpt_path)
+
+    bq = queue.Queue(maxsize=6)
+
+    def producer(seed):
+        rng = random.Random(seed)
+        n = n_burn + n_len
+        with ThreadPoolExecutor(8) as ex:
+            while True:
+                pos = [train_set.audio.random_pos(rng, n) for _ in range(args.batch)]
+                pos = [(i, max(s, ctx + 1)) for i, s in pos]
+                if distill:     # MIDI only
+                    items = [(None, __import__("midi_features").clip_events(train_set.perf(i), (s - ctx) / SR, (s + n + HOP) / SR),
+                              stage1.YEARS.index(train_set.year[i])) for i, s in pos]
+                    a = None
+                else:
+                    items = list(ex.map(lambda p: train_set.item(p[0], p[1], n, pre, ctx), pos))
+                    a = torch.from_numpy(np.stack([x[0] for x in items])).pin_memory()
+                ev = {k: torch.from_numpy(v) for k, v in collate_events([x[1] for x in items]).items()}
+                bq.put((a, ev, torch.tensor([x[2] for x in items])))
+
+    threading.Thread(target=producer, args=(step,), daemon=True).start()
+    log = open(os.path.join(args.out, "log.csv"), "a", newline="")
+    logw = csv.writer(log)
+    acc, t0 = {}, time.time()
+    gen = torch.Generator(device=dev).manual_seed(step)
+    kc, kt = ctx // HOP, (n_burn + n_len) // HOP
+    while step < args.steps:
+        a, ev, yr = bq.get()
+        yr = yr.to(dev)
+        for g in opt.param_groups:
+            g["lr"] = args.lr * min(1.0, (step + 1) / args.warmup)
+        pred, info = stage1_all(S1, ev, yr, kc + kt, dev)
+        m_audio, a_audio = run_resid2(mech_b, amb_b, info, pred, kc, n_burn, n_len, dev, bank, gen)
+        y_res = m_audio + a_audio
+        st = {}
+        if distill:
+            target = teacher_audio(Rt, info, kc, n_burn, dev, seed=step)
+            y, x = y_res[..., n_burn:], target[..., n_burn:]
+            Y, X = lrms(y), lrms(x)
+            l1, sc = stft_loss(Y, X, STFT_SIZES48)
+            lb = band_loss48(Y, X)
+            loss = 45 * (l1 + sc) + 10 * lb
+            st |= dict(l1=l1.item(), sc=sc.item(), band_db=lb.item() * 10 / 2.302585)
+        else:
+            audio = a.to(dev, non_blocking=True)
+            osc = render_osc(info["q"][:, kc:], info["freqs"], n_burn + n_len, seed=step, year=yr)
+            yfull = osc + y_res
+            y, x, y_burn = yfull[..., n_burn:], audio[..., pre + n_burn:], yfull[..., :n_burn].detach()
+            xd, yd = x.flatten(0, 1), y.flatten(0, 1)
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                ld = d_loss(D(xd), D(yd.detach()))
+            opt_d.zero_grad(set_to_none=True); ld.backward(); opt_d.step()
+            L = stereo_losses(bank_lb, y, x, torch.cat([audio[..., :pre], y_burn], -1), audio[..., :pre + n_burn])
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                ro, fo = D(xd), D(yd)
+                adv, fm = g_adv_loss(fo), fm_loss(ro, fo)
+            loss = 45 * (L["l1"] + L["sc"]) + 20 * L["bank"] + 10 * L["band"] + 10 * L["low"] + adv + 2 * fm
+            st |= dict(d=ld.item(), adv=adv.item(), fm=fm.item(), l1=L["l1"].item(), bank_db=L["bank"].item() * 10 / 2.302585)
+        opt.zero_grad(set_to_none=True)
+        loss.backward()
+        st["gnorm"] = torch.nn.utils.clip_grad_norm_(params, 100.0).item()
+        opt.step()
+        step += 1
+        with torch.no_grad():
+            torch._foreach_lerp_(list(ema_m.parameters()) + list(ema_a.parameters()),
+                                 list(mech_b.parameters()) + list(amb_b.parameters()), 0.001)
+        st["amb_db"] = 10 * np.log10((a_audio[..., n_burn:].float() ** 2).mean().item() / max((y_res[..., n_burn:].float() ** 2).mean().item(), 1e-20) + 1e-20)
+        for k, v in st.items():
+            acc.setdefault(k, []).append(v)
+        if step % args.log_every == 0:
+            mm = {k: sum(v) / len(v) for k, v in acc.items()}
+            print(f"step {step:7d}  " + "  ".join(f"{k} {v:.4f}" for k, v in mm.items())
+                  + f"  {args.log_every / (time.time() - t0):.2f} steps/s  {torch.cuda.max_memory_allocated() / 2**30:.1f} GiB", flush=True)
+            for k, v in mm.items(): logw.writerow([step, k, f"{v:.5f}"])
+            log.flush(); acc, t0 = {}, time.time()
+        if step % args.val_every == 0 or step == args.steps:
+            save()
+            if not distill or step % (2 * args.val_every) == 0 or step == args.steps:
+                r = eval2(S1, ema_m, ema_a, bank_lb, val_set, os.path.join(args.out, "samples", f"s{step}"), dev, bank)
+                print(f"step {step:7d}  VALIDATION chain: corr {r['corr']:+.3f}  dB err {r['db_err']:.2f}  hiss {r['hiss']:+.1f} dB  "
+                      f"air {r['air']:+.1f} dB  width {r['width']:+.1f} dB  ambient share {r['amb_share_db']:+.1f} dB  "
+                      f"line height {r['h_0.5-1k']:.1f}/{r['h_1-2k']:.1f}/{r['h_2-4k']:.1f} dB", flush=True)
+            print(f"step {step:7d}  saved", flush=True)
+            t0 = time.time()
+    save()
+
+
+if __name__ == "__main__":
+    main()

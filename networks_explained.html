@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piano Networks Explained</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical explainer for the person who built it
+   IDEA a Swiss timetable / engineering sheet: strict left edge, thick rules, one signal red for the live path
+   PICTURE the whole chain MIDI -> KeyNet -> spectrogram -> Vocoder -> audio, then one mechanism drawing per net
+   COLOUR white, black ink, signal red for what is in use, one grey for what was dropped; night #0e0e0e
+   TYPE Archivo wide 800 for titles and figures, Archivo for text
+   LAYOUT title and figures across the top, chain full width beneath; sections stack text beside drawing, one column on phones */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#ececec);--red:light-dark(#e4002b,#ff4d63);--mute:light-dark(#8a8a8a,#8f8f8f);--panel:light-dark(#f2f2f2,#1b1b1b);--line:light-dark(#d6d6d6,#333)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-stretch:112%;font-weight:800;letter-spacing:-.02em;line-height:1.05;text-wrap:balance;margin:0}
+h1{font-size:clamp(32px,4.6vw,52px);max-width:22ch}
+h2{font-size:clamp(26px,3vw,36px);padding-top:14px;border-top:6px solid var(--ink);margin-bottom:18px}
+h3{font-size:19px;margin:22px 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.lede{font-size:18px;margin-top:16px}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10em,1fr));gap:0;margin-top:26px;border-top:2px solid var(--ink)}
+.figs div{padding:10px 14px 4px 0}
+.figs b{display:block;font-stretch:112%;font-weight:800;font-size:clamp(26px,3vw,36px);line-height:1.1;white-space:nowrap}
+.figs span{font-size:14px;color:var(--mute)}
+nav.scroll{display:flex;gap:6px;padding:10px max(5vw,16px);border-block:1px solid var(--line);background:var(--bg)}
+nav a{flex:none;color:var(--ink);text-decoration:none;padding:10px 12px;border-radius:4px;font-size:15px}
+nav a:hover,nav a:focus-visible{background:var(--panel);outline:none}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+.scroll{overflow-x:auto}
+figure{margin:18px 0 0}
+figcaption{font-size:14px;color:var(--mute);margin-top:8px;max-width:80ch}
+.dia{display:block;width:100%;height:auto}
+.wide{min-width:700px}
+svg text{font-family:Archivo,system-ui,sans-serif;font-size:13px;fill:currentColor;paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+svg .sm{font-size:11.5px;fill:var(--mute)}
+svg .tt{font-weight:800;font-size:15px}
+svg .box{fill:var(--bg);stroke:currentColor;stroke-width:1.6}
+svg .hot{stroke:var(--red)}
+svg .tint{fill:var(--panel);stroke:none}
+svg .flow{stroke:var(--red);stroke-width:2.4;fill:none;stroke-dasharray:7 5;animation:march 1.2s linear infinite}
+svg .ln{stroke:currentColor;stroke-width:1.6;fill:none}
+svg .dead{color:var(--mute)}
+@keyframes march{to{stroke-dashoffset:-24}}
+@media(prefers-reduced-motion:reduce){svg .flow{animation:none}}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(20px,3vw,48px);align-items:start}
+@media(max-width:820px){.two{grid-template-columns:minmax(0,1fr)}}
+code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:14px}
+code{overflow-wrap:anywhere}
+pre{background:var(--panel);padding:14px 16px;border-radius:4px;overflow-x:auto;line-height:1.5;margin:10px 0 14px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{border-bottom:2px solid var(--ink);font-weight:700}
+td.n,th.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:2px 8px;border-radius:3px;background:var(--red);color:#fff;vertical-align:middle;margin-left:8px}
+.tag.off{background:var(--mute)}
+.panel{background:var(--panel);border-radius:6px;padding:16px}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(13em,1fr));gap:12px 20px;margin-bottom:10px}
+label{font-size:14px;display:block}
+label output{font-weight:700;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:44px;accent-color:var(--red)}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{font:inherit;font-size:15px;min-height:44px;padding:0 14px;border:1.5px solid var(--ink);background:var(--bg);color:var(--ink);border-radius:4px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.seg button:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.fig{position:relative;min-height:240px;background:var(--bg);border-radius:4px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.read{font-size:14px;color:var(--mute);margin-top:6px;font-variant-numeric:tabular-nums}
+.rows{display:grid;grid-template-columns:max-content minmax(0,1fr) max-content;gap:6px 12px;align-items:center;font-size:14px;margin-top:8px}
+.rows i{display:block;height:14px;background:var(--red);border-radius:2px}
+.rows .v{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+footer{border-top:6px solid var(--ink);font-size:14px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 6px 6px 0}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0}.stack td::before{content:attr(data-l);color:var(--mute);flex:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band"><div class="wrap">
+<h1>Two nets turn MIDI into piano sound</h1>
+<p class="lede"><b>KeyNet</b> paints a spectrogram from the MIDI. The <b>Vocoder</b> plays that spectrogram as audio. Both are made of one brick, the complex gated block. Two other nets came before them and were dropped.</p>
+<div class="figs">
+<div><b>0.43 M</b><span>KeyNet weights (stage 1)</span></div>
+<div><b>4.5 M</b><span>Vocoder weights (stage 2)</span></div>
+<div><b>196</b><span>spectrogram bins, 2 per semitone</span></div>
+<div><b>2×</b><span>real time, whole chain, one CPU core</span></div>
+</div>
+<figure>
+<div class="scroll"><svg class="dia wide" viewBox="0 0 1000 250" role="img" aria-label="The chain: MIDI goes into KeyNet, which sums 88 per-key nets into a spectrogram; the Vocoder turns the spectrogram into 16 kHz audio.">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker></defs>
+<g id="keys"></g>
+<text x="76" y="228" text-anchor="middle" class="tt">MIDI</text>
+<path class="flow" d="M140 140H212" marker-end="url(#ar)"/>
+<text x="176" y="126" text-anchor="middle" class="sm">355 numbers</text>
+<rect class="box hot" x="218" y="62" width="186" height="160" rx="4"/>
+<text x="311" y="86" text-anchor="middle" class="tt">KeyNet</text>
+<g id="nets"></g>
+<circle cx="311" cy="196" r="13" class="box"/><text x="311" y="201" text-anchor="middle" class="tt">Σ</text>
+<text x="332" y="201" class="sm">power</text>
+<path class="flow" d="M404 140H446" marker-end="url(#ar)"/>
+<g id="spec"></g>
+<text x="506" y="228" text-anchor="middle" class="tt">spectrogram</text>
+<text x="506" y="74" text-anchor="middle" class="sm">196 bins · 200 /s</text>
+<path class="flow" d="M564 140H606" marker-end="url(#ar)"/>
+<rect class="box hot" x="612" y="62" width="186" height="160" rx="4"/>
+<text x="705" y="86" text-anchor="middle" class="tt">Vocoder</text>
+<rect class="box" x="628" y="100" width="154" height="34" rx="3"/><text x="705" y="122" text-anchor="middle">frame blocks · 200 Hz</text>
+<rect class="box" x="628" y="172" width="154" height="34" rx="3"/><text x="705" y="194" text-anchor="middle">sample blocks · 16 kHz</text>
+<path class="ln" d="M705 134V170" marker-end="url(#ar)"/><text x="714" y="157" class="sm">+ noise</text>
+<path class="flow" d="M798 140H842" marker-end="url(#ar)"/>
+<path id="wave" class="ln hot" style="stroke:var(--red)"/>
+<text x="918" y="228" text-anchor="middle" class="tt">audio</text>
+</svg></div>
+<figcaption>The chain in use. The C++ version (<code>cpp/chain.cpp</code>) runs all of it at 2× real time with fp16 weights.</figcaption>
+</figure>
+</div></header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#brick">The brick</a><a href="#ruler">The ruler</a><a href="#keynet">Stage 1: KeyNet</a><a href="#vocoder">Stage 2: Vocoder</a><a href="#dropped">Dropped nets</a><a href="#files">Files</a>
+</nav>
+
+<section class="band" id="brick"><div class="wrap">
+<h2>The brick: a complex gated block</h2>
+<div class="two">
+<div>
+<p>Every net here is a stack of <code>ComplexGatedBlock</code> (<code>model.py</code>). Each block has two parts. Each part adds its answer back onto its input.</p>
+<h3>Part 1: memory across time</h3>
+<p>N channels. Each holds one complex number <code>h</code>. At every step the input picks a gate:</p>
+<pre>g = sigmoid(z) · e^(iθ)
+h[t] = g · h[t-1] + (1 − |g|) · v</pre>
+<p><code>sigmoid(z)</code> says how fast to forget. <code>θ</code> is a learned angle, so the channel spins. Each channel is a little bell that rings and fades. The <code>(1 − |g|)</code> keeps <code>|h|</code> no bigger than <code>|v|</code>.</p>
+<p>The block reads <code>h[t-1]</code>, the state from just before this step.</p>
+<h3>Part 2: a small MLP at each step</h3>
+<p>RMSNorm, then SwiGLU (a two-layer net with a gate).</p>
+<h3>Why it is fast</h3>
+<p><code>h</code> is linear in itself. Training does all steps at once with a parallel scan (Triton kernel in <code>scan_triton.py</code>). Playing does one step at a time.</p>
+<h3>Starting values</h3>
+<p>Some channels start tuned to the 88 keys, with pitch learned on a log scale. The rest are "faders" with θ = 0. Forget times start spread on a log scale. Output weights start at zero, so a new block starts out passing its input straight through.</p>
+</div>
+<div>
+<figure>
+<div class="scroll"><svg class="dia" style="min-width:560px" viewBox="0 0 640 300" role="img" aria-label="Block diagram: the input goes through RMSNorm and Linear into a gate and a value; they update the complex state h, whose previous value is added back to the residual stream; then an RMSNorm and SwiGLU MLP adds its output too.">
+<rect class="tint" x="40" y="78" width="400" height="190" rx="6"/>
+<rect class="tint" x="460" y="78" width="160" height="190" rx="6"/>
+<text x="50" y="258" class="sm">memory across time (scan)</text>
+<text x="470" y="258" class="sm">each step (MLP)</text>
+<path class="ln" d="M10 40H630" marker-end="url(#ar)"/>
+<text x="12" y="30" class="sm">x in</text><text x="628" y="30" text-anchor="end" class="sm">x out</text>
+<path class="ln" d="M30 40V165H52" marker-end="url(#ar)"/>
+<rect class="box" x="54" y="150" width="66" height="30" rx="3"/><text x="87" y="170" text-anchor="middle">RMSNorm</text>
+<path class="ln" d="M120 165H134" marker-end="url(#ar)"/>
+<rect class="box" x="136" y="150" width="54" height="30" rx="3"/><text x="163" y="170" text-anchor="middle">Linear</text>
+<path class="ln" d="M190 158L210 122" marker-end="url(#ar)"/>
+<path class="ln" d="M190 172L210 208" marker-end="url(#ar)"/>
+<rect class="box" x="212" y="100" width="112" height="34" rx="3"/><text x="268" y="122" text-anchor="middle">g = σ(z)·e^(iθ)</text>
+<rect class="box" x="212" y="194" width="112" height="34" rx="3"/><text x="268" y="216" text-anchor="middle">v (complex)</text>
+<circle cx="370" cy="165" r="24" class="box hot" style="stroke-width:2.4"/><text x="370" y="170" text-anchor="middle" class="tt">h</text>
+<path class="ln" d="M324 120L350 148" marker-end="url(#ar)"/><text x="336" y="114" class="sm">× g</text>
+<path class="ln" d="M324 210L350 182" marker-end="url(#ar)"/><text x="304" y="246" class="sm">× (1 − |g|)</text>
+<path class="ln hot" style="stroke:var(--red)" d="M390 150C424 128 424 202 390 180" marker-end="url(#ar)"/>
+<text x="420" y="168" class="sm">t → t+1</text>
+<path class="ln" d="M370 141V100H400V44" marker-end="url(#ar)"/>
+<text x="378" y="94" class="sm">h[t−1]</text>
+<circle cx="400" cy="40" r="9" class="box"/><text x="400" y="45" text-anchor="middle">+</text>
+<path class="ln" d="M440 40V165H476" marker-end="url(#ar)"/>
+<rect class="box" x="478" y="150" width="66" height="30" rx="3"/><text x="511" y="170" text-anchor="middle">RMSNorm</text>
+<path class="ln" d="M544 165H554" marker-end="url(#ar)"/>
+<rect class="box" x="556" y="150" width="56" height="30" rx="3"/><text x="584" y="170" text-anchor="middle">SwiGLU</text>
+<path class="ln" d="M584 150V50" marker-end="url(#ar)"/>
+<circle cx="584" cy="40" r="9" class="box"/><text x="584" y="45" text-anchor="middle">+</text>
+</svg></div>
+<figcaption>One block. The state is read one step late, so information can't leak from the future. A Linear (not drawn) turns Re h and Im h back into C numbers before the first +.</figcaption>
+</figure>
+<div class="panel" style="margin-top:18px">
+<h3 style="margin-top:0">Try one channel</h3>
+<div class="ctl">
+<label for="tau">Forget time: <output id="tauv"></output> steps</label>
+<label for="cyc">Spin: <output id="cycv"></output> turns per 100 steps</label>
+<input id="tau" type="range" min="0" max="100" value="62" aria-label="Forget time">
+<input id="cyc" type="range" min="0" max="12" step="0.5" value="4" aria-label="Spin">
+</div>
+<div class="seg" role="group" aria-label="Input">
+<button id="b-imp" aria-pressed="true">Input: one kick</button>
+<button id="b-hold" aria-pressed="false">Input: held at 1</button>
+</div>
+<div class="fig" id="resfig" style="margin-top:10px"><svg id="res" role="img" aria-label="Real part of h over 400 steps, with its size as a dashed envelope."></svg></div>
+<p class="read" id="resread"></p>
+<p style="font-size:14px;margin:0">Red line: Re h. Dashed: |h|. Spin 0 makes a fader: with a held input it slides up to the input and stays. Any spin makes a bell: it rings at that pitch and dies away.</p>
+</div>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="ruler"><div class="wrap">
+<h2>The ruler: a log filter bank</h2>
+<div class="two">
+<div>
+<p><code>LogBank</code> (<code>logbank.py</code>) is not trained. It is how every net sees sound.</p>
+<p>196 bins, 2 per semitone, from A0 (27.5 Hz) to about 7.7 kHz. Each bin is 4 complex one-pole filters in a row. They use only past audio.</p>
+<p>All bins ring for the same number of cycles ("constant Q"). So low bins ring long and see pitch sharply. High bins ring short and see time sharply. Next-door bins cross at −3 dB.</p>
+<p>The output is log power, averaged over 5 ms frames (80 samples). Frame k covers samples <code>[80k, 80k+80)</code>.</p>
+<p><code>bank_loss</code> runs the same filters with gradients, so the Vocoder can be trained on it. Every semitone weighs the same, so the bass counts as much as the treble.</p>
+</div>
+<div>
+<figure>
+<div class="scroll"><svg id="kb" class="dia" style="min-width:560px" viewBox="0 0 1000 120" role="img" aria-label="The 88 piano keys on a log frequency axis, with the 196 bins below: two per key, plus extra bins above the top key for overtones."></svg></div>
+<figcaption>Two bins under every key. The bins above C8 (4186 Hz) catch only overtones.</figcaption>
+</figure>
+<h3>Time constant of one filter stage</h3>
+<div class="rows" id="ring"></div>
+<p class="read">Worked out from <code>poles()</code> at 16 kHz. It halves every octave.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="keynet"><div class="wrap">
+<h2>Stage 1: KeyNet, MIDI to spectrogram <span class="tag">in use</span></h2>
+<div class="two">
+<div>
+<p>One small net, shared by all 88 keys, run once per key in a batch (<code>keynet.py</code>).</p>
+<h3>What a key sees</h3>
+<p>Only its own 4 numbers (velocity, pressed, time since key down, time since key up), the 3 pedals, its place on the keyboard, a learned key vector and a year vector. It can't see other keys.</p>
+<h3>What a key makes</h3>
+<p>4 small gated blocks (C = 96, faders only, at 200 Hz) give two things:</p>
+<p>A spectrum <b>relative to its own pitch</b>: 148 bins, from 4 semitones below to 70 above. The same overtone shape just slides with the key (see the drawing).</p>
+<p>8 amplitudes for shared "knock" spectra at fixed frequencies: the hammer thump.</p>
+<h3>How keys are joined</h3>
+<p>As power, not as log. So adding a key can never make a bin quieter. Then a learned noise floor, the log, and a tone curve for each year:</p>
+<pre>x(bin) = log( Σ_keys has_k · [ e^(3·o_k(bin − 2k))
+            + Σ_j e^(3·a_kj) · e^(3·B_j(bin)) ]
+          + e^(3·floor(bin)) ) / 3 + eq_year(bin)</pre>
+<p>A key that is silent (not held, and not hit in the last 30 s) adds exactly zero, and its memory is wiped to zero.</p>
+</div>
+<div>
+<figure>
+<div class="scroll"><svg class="dia" style="min-width:560px" viewBox="0 0 640 300" role="img" aria-label="SpecNet feeds all keys into one big net where they mix. KeyNet gives each key its own copy of a small net and adds their power.">
+<text x="20" y="22" class="tt dead">SpecNet (before)</text>
+<g class="dead">
+<g id="sin"></g>
+<rect class="box" x="110" y="44" width="120" height="96" rx="4" style="stroke:currentColor"/>
+<text x="170" y="84" text-anchor="middle">6 blocks</text><text x="170" y="102" text-anchor="middle" class="sm">C = 384, all keys</text>
+<path class="ln" d="M120 56L220 128M120 128L220 56M120 92H220" style="stroke-dasharray:3 4"/>
+<path class="ln" d="M230 92H272" marker-end="url(#ar)"/>
+<text x="278" y="88" >196 bins</text>
+<text x="278" y="106" class="sm">keys can mix</text>
+</g>
+<text x="20" y="176" class="tt">KeyNet (now)</text>
+<g id="kin"></g>
+<path class="ln hot" style="stroke:var(--red)" d="M376 244H404" marker-end="url(#ar)"/>
+<circle cx="420" cy="244" r="14" class="box hot"/><text x="420" y="249" text-anchor="middle" class="tt">Σ</text>
+<text x="402" y="280" class="sm">sum power</text>
+<path class="ln" d="M434 244H462" marker-end="url(#ar)"/>
+<rect class="box" x="464" y="226" width="80" height="36" rx="3"/><text x="504" y="242" text-anchor="middle" class="sm">+ floor, log</text><text x="504" y="256" text-anchor="middle" class="sm">+ year EQ</text>
+<path class="ln" d="M544 244H566" marker-end="url(#ar)"/>
+<text x="570" y="249">196 bins</text>
+</svg></div>
+<figcaption>Top: one big net, so a left-hand note could change a held melody note (the "repeat" you heard). Bottom: each key has its own copy of the net and its own memory.</figcaption>
+</figure>
+<figure>
+<div class="scroll"><svg id="comb" class="dia" style="min-width:520px" viewBox="0 0 640 170" role="img" aria-label="The same overtone pattern drawn for A2 and A4; on the log bin axis it is the same shape, moved 48 bins to the right."></svg></div>
+<figcaption>Overtones 1–12 on the bin axis. A4 is A2 moved 48 bins (2 octaves × 24). The grey box is the window one key can write to.</figcaption>
+</figure>
+<table class="stack" style="margin-top:16px">
+<thead><tr><th>Stage 1 net</th><th class="n">Weights</th><th class="n">Spectrogram error</th></tr></thead>
+<tbody>
+<tr><td>SpecNet (<code>runs/s1_01</code>)</td><td class="n">12.6 M</td><td class="n">3.95 dB</td></tr>
+<tr><td><b>KeyNet</b> (<code>runs/s1_key01</code>)</td><td class="n"><b>0.43 M</b></td><td class="n"><b>3.41 dB</b></td></tr>
+</tbody></table>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="vocoder"><div class="wrap">
+<h2>Stage 2: the Vocoder, spectrogram to audio <span class="tag">in use</span></h2>
+<figure>
+<div class="scroll"><svg class="dia wide" viewBox="0 0 1000 230" role="img" aria-label="Vocoder: frames go through four frame-rate blocks, are blended smoothly across each 80-sample frame, get noise added, go through four sample-rate blocks with key-tuned bells, and a Linear layer gives one sample.">
+<text x="20" y="24" class="sm">frame rate · 200 Hz</text><path class="ln" d="M20 34H420" style="stroke:var(--line)"/>
+<text x="460" y="24" class="sm">sample rate · 16 kHz</text><path class="ln" d="M460 34H985" style="stroke:var(--line)"/>
+<g id="fstack"></g>
+<text x="50" y="164" text-anchor="middle">frames</text><text x="50" y="180" text-anchor="middle" class="sm">196 bins</text>
+<path class="flow" d="M86 100H112" marker-end="url(#ar)"/>
+<rect class="box" x="114" y="72" width="140" height="56" rx="4"/><text x="184" y="96" text-anchor="middle">4 frame blocks</text><text x="184" y="114" text-anchor="middle" class="sm">C = 256 · faders</text>
+<path class="flow" d="M254 100H280" marker-end="url(#ar)"/>
+<rect class="box" x="282" y="62" width="150" height="76" rx="4"/>
+<polyline id="ramp" class="ln hot" style="stroke:var(--red)"/>
+<text x="357" y="164" text-anchor="middle">ramp blend</text><text x="357" y="180" text-anchor="middle" class="sm">80 samples per frame</text>
+<path class="flow" d="M432 100H462" marker-end="url(#ar)"/>
+<circle cx="476" cy="100" r="12" class="box"/><text x="476" y="105" text-anchor="middle">+</text>
+<rect class="box" x="436" y="160" width="80" height="34" rx="3"/><text x="476" y="182" text-anchor="middle">noise × 8</text>
+<path class="ln" d="M476 160V114" marker-end="url(#ar)"/>
+<path class="flow" d="M488 100H520" marker-end="url(#ar)"/>
+<rect class="box" x="522" y="72" width="160" height="56" rx="4"/><text x="602" y="96" text-anchor="middle">4 sample blocks</text><text x="602" y="114" text-anchor="middle" class="sm">C = 128 · 88 key bells</text>
+<path class="flow" d="M682 100H708" marker-end="url(#ar)"/>
+<rect class="box" x="710" y="80" width="80" height="40" rx="3"/><text x="750" y="105" text-anchor="middle">Linear → 1</text>
+<path class="flow" d="M790 100H818" marker-end="url(#ar)"/>
+<path id="wave2" class="ln" style="stroke:var(--red)"/>
+<text x="900" y="164" text-anchor="middle">one sample</text><text x="900" y="180" text-anchor="middle" class="sm">per step, no dice</text>
+</svg></div>
+<figcaption>The Vocoder (<code>gan.py</code>). It runs one frame (5 ms) behind its input. The noise gives the texture. An older version gave each sample a position code inside its frame, and that made a 200 Hz buzz. The ramp fixed it. (The comment at the top of <code>gan.py</code> still describes the old version.)</figcaption>
+</figure>
+<div class="two" style="margin-top:22px">
+<div>
+<h3 style="margin-top:0">How it learns</h3>
+<p>It never rolls dice. It is pushed to sound right by spectral losses and by judges (two kinds of discriminator nets, only used in training). The judges start at step 2000.</p>
+<p>It learns from real spectrograms and from KeyNet's spectrograms. <code>p_real</code> is the share of real ones (0.25 in gan05 and gan07).</p>
+<p>Finished model: <code>runs/gan05/ckpt.pt</code> (step 50k). The fine-tune <code>runs/gan07</code> stopped at step 50,150 and left no checkpoint.</p>
+</div>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>Loss</th><th>What it catches</th><th class="n">Weight (gan07)</th></tr></thead>
+<tbody>
+<tr><td>Multi-size STFT</td><td>Overall spectrum. 6 sizes up to 8192, so low notes show up.</td><td class="n">45</td></tr>
+<tr><td>Filter bank</td><td>Log power on the 196 bins. Bass counts as much as treble.</td><td class="n">20</td></tr>
+<tr><td>Band envelope</td><td>Bursts in the highs: 1/3 octave, 250 Hz–8 kHz, 8 ms frames.</td><td class="n">10</td></tr>
+<tr><td>Low band</td><td>Bass energy, 31–250 Hz. Keeps loudness right.</td><td class="n">10</td></tr>
+<tr><td>Period judges</td><td>Wave folded by 2, 3, 5, 7, 11 samples (HiFi-GAN style).</td><td class="n">1</td></tr>
+<tr><td>Spectrogram judges</td><td>Log spectrograms at 4 sizes (UnivNet style).</td><td class="n">1</td></tr>
+<tr><td>Feature matching</td><td>The judges' inner layers, real vs. made.</td><td class="n">2</td></tr>
+</tbody></table>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="dropped"><div class="wrap">
+<h2>Dropped nets</h2>
+<div class="two">
+<div>
+<h3 style="margin-top:0">PianoNet: the dice vocoder <span class="tag off">dropped</span></h3>
+<p><code>model.py</code>, <code>train.py</code>. One sample at a time. It takes the last sample (raw and mu-law) plus the 355 MIDI numbers (or 80 mel bands in the <code>cond.py</code> test), runs 6 blocks with key bells, and outputs odds for the next sample.</p>
+<p>The head picks the top 8 bits from 256 choices, then the low 8 bits given the top. It beat a mix of logistics (<code>MixtureHead</code>). RL fine-tuning was tried in <code>rl.py</code>.</p>
+<p><b>Why it was dropped:</b> every sample is a dice roll, so there is always some hiss. In quiet passages the hiss won. You called it "way too noisy".</p>
+<h3>SpecNet: the first stage 1 <span class="tag off">replaced</span></h3>
+<p><code>stage1.py</code>. All 355 MIDI numbers in one 6-block net (C = 384), then 196 bins, L1 loss. Keys could mix inside the net. KeyNet replaced it (see above).</p>
+</div>
+<figure style="margin-top:0">
+<div class="scroll"><svg class="dia dead" style="min-width:520px" viewBox="0 0 640 210" role="img" aria-label="PianoNet loop: the previous sample and MIDI go into six blocks, a coarse and a fine softmax pick the next sample by rolling dice, and that sample feeds back in.">
+<rect class="box" x="20" y="60" width="110" height="56" rx="4" style="stroke:currentColor"/><text x="75" y="84" text-anchor="middle">last sample</text><text x="75" y="102" text-anchor="middle" class="sm">+ MIDI (355)</text>
+<path class="ln" d="M130 88H158" marker-end="url(#ar)"/>
+<rect class="box" x="160" y="60" width="110" height="56" rx="4" style="stroke:currentColor"/><text x="215" y="84" text-anchor="middle">6 blocks</text><text x="215" y="102" text-anchor="middle" class="sm">16 kHz · bells</text>
+<path class="ln" d="M270 88H298" marker-end="url(#ar)"/>
+<rect class="box" x="300" y="44" width="120" height="34" rx="3" style="stroke:currentColor"/><text x="360" y="66" text-anchor="middle">top 8 bits</text>
+<rect class="box" x="300" y="98" width="120" height="34" rx="3" style="stroke:currentColor"/><text x="360" y="120" text-anchor="middle">low 8 bits</text>
+<path class="ln" d="M360 78V96" marker-end="url(#ar)"/>
+<path class="ln" d="M420 88H448" marker-end="url(#ar)"/>
+<rect class="box" x="450" y="66" width="44" height="44" rx="8" style="stroke:var(--red);stroke-width:2.4"/>
+<circle cx="462" cy="78" r="3.5" fill="var(--red)"/><circle cx="482" cy="98" r="3.5" fill="var(--red)"/><circle cx="472" cy="88" r="3.5" fill="var(--red)"/>
+<text x="472" y="134" text-anchor="middle" style="fill:var(--red)">dice</text>
+<path class="ln" d="M494 88H522" marker-end="url(#ar)"/>
+<text x="528" y="93">sample</text>
+<path class="ln" d="M552 100V170H75V118" marker-end="url(#ar)"/>
+<text x="314" y="188" text-anchor="middle" class="sm">fed back in, one step later</text>
+</svg></div>
+<figcaption>PianoNet's loop. The dice step adds a noise floor that doesn't get quieter when the music does.</figcaption>
+</figure>
+</div>
+</div></section>
+
+<footer class="band" id="files"><div class="wrap">
+<p style="max-width:none"><b style="color:var(--ink)">Files.</b> Brick: <code>model.py</code>, <code>scan_triton.py</code>. Ruler: <code>logbank.py</code>. Inputs: <code>midi_features.py</code>. Stage 1: <code>keynet.py</code>, <code>stage1.py</code>. Stage 2: <code>gan.py</code>, <code>train_gan.py</code>. C++: <code>cpp/chain.cpp</code>, <code>export_chain.py</code>. Finished models: <code>runs/s1_key01/ckpt_60000.pt</code>, <code>runs/gan05/ckpt.pt</code>.</p>
+<p style="max-width:none">Weight counts come from building each net with its saved config. The Vocoder's judges (11.1 M weights) are only used in training.</p>
+</div></footer>
+
+<script>
+{
+const NS='http://www.w3.org/2000/svg';
+const $=id=>document.getElementById(id);
+let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+
+// hero: keys
+let k='';
+for(let i=0;i<7;i++)k+=`<rect x="${20+16*i}" y="90" width="16" height="110" fill="var(--bg)" stroke="currentColor" stroke-width="1.4"/>`;
+for(const i of [0,1,3,4,5])k+=`<rect x="${20+16*(i+1)-5}" y="90" width="10" height="66" fill="currentColor"/>`;
+$('keys').innerHTML=k;
+// hero: per-key nets
+let n='';
+for(let i=0;i<8;i++){const x=232+i*20;n+=`<rect x="${x}" y="100" width="14" height="52" rx="2" class="box"/><path class="ln" d="M${x+7} 152L311 183" style="stroke-width:1"/>`;}
+n+=`<text x="392" y="132" text-anchor="end" class="sm">×88</text>`;
+$('nets').innerHTML=n;
+// hero: spectrogram cells (harmonic stripes of a few notes)
+let s='';const cols=14,rows=22,cw=112/cols,ch=130/rows;
+const notes=[[0,6,3],[4,14,8],[9,14,5]];
+for(let c=0;c<cols;c++)for(let r=0;r<rows;r++){
+  let v=0.06+0.08*rnd();
+  for(const [a,b,f] of notes)if(c>=a&&c<b)for(let h=1;h<6;h++){const bin=f+Math.round(7*Math.log2(h));if(r===bin)v+=0.9/h**0.6*Math.exp(-(c-a)/6);}
+  s+=`<rect x="${450+c*cw}" y="${210-(r+1)*ch}" width="${cw+.3}" height="${ch+.3}" fill="currentColor" opacity="${Math.min(1,v).toFixed(2)}"/>`;
+}
+s+=`<rect x="450" y="80" width="112" height="130" fill="none" stroke="currentColor" stroke-width="1.4"/>`;
+$('spec').innerHTML=s;
+// hero + vocoder: waveform
+const wave=(x0,x1,y,amp,cyc)=>{let d='';for(let i=0;i<=200;i++){const t=i/200;d+=(i?'L':'M')+(x0+t*(x1-x0)).toFixed(1)+' '+(y-amp*Math.exp(-2.4*t)*Math.sin(2*Math.PI*cyc*t)*(0.75+0.25*Math.sin(2*Math.PI*3.1*t))).toFixed(1);}return d;};
+$('wave').setAttribute('d',wave(848,988,140,44,9));
+$('wave2').setAttribute('d',wave(822,985,100,38,8));
+// vocoder: frame stack and ramp
+let fs='';for(let i=3;i>=0;i--)fs+=`<rect x="${20+i*6}" y="${66+i*-6+18}" width="44" height="52" class="box" rx="2"/>`;
+$('fstack').innerHTML=fs;
+const fv=[0.2,0.75,0.45,0.9,0.35];let rp='';
+for(let i=0;i<fv.length;i++){const x=292+i*32.5,y=128-fv[i]*56;rp+=`${x.toFixed(1)},${y.toFixed(1)} `;}
+$('ramp').setAttribute('points',rp);
+
+// KeyNet comparison: inputs
+let si='',ki='';
+for(let i=0;i<5;i++){const y=50+i*20;si+=`<rect x="24" y="${y}" width="40" height="12" rx="2" class="box" style="stroke:currentColor"/><path class="ln" d="M64 ${y+6}H108" style="stroke-width:1"/>`;}
+si+=`<text x="44" y="160" text-anchor="middle" class="sm">88 keys</text>`;
+$('sin').innerHTML=si;
+const labs=['A0','…','C4','…','C8'];
+for(let i=0;i<5;i++){const y=192+i*20;
+  ki+=`<text x="40" y="${y+11}" text-anchor="end" class="sm">${labs[i]}</text><rect x="48" y="${y}" width="30" height="12" rx="2" class="box"/><path class="ln" d="M78 ${y+6}H98" style="stroke-width:1"/><rect x="100" y="${y-2}" width="96" height="16" rx="2" class="box hot"/><text x="148" y="${y+10}" text-anchor="middle" class="sm" style="fill:var(--ink)">small net</text><path class="ln" d="M196 ${y+6}H214" style="stroke-width:1"/>`;
+  let c='';for(let h=1;h<=6;h++){const x=218+i*24+Math.log2(h)*28;c+=`<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${y+12}" y2="${(y+12-11/h**0.5).toFixed(1)}" stroke="var(--red)" stroke-width="2"/>`;}
+  ki+=c+`<path class="ln" d="M${218+i*24+90} ${y+6}L376 244" style="stroke-width:.8;stroke:var(--mute)"/>`;
+}
+$('kin').innerHTML=ki;
+
+// overtone comb
+{const W=640,x0=30,x1=620,bx=b=>x0+(x1-x0)*b/195;let c='';
+ const rowsK=[['A2',12,70],['A4',36,140]];
+ for(const [name,key,yb] of rowsK){
+   const f0=2*key;
+   c+=`<rect x="${bx(Math.max(0,f0-8)).toFixed(1)}" y="${yb-50}" width="${(bx(Math.min(195,f0+139))-bx(Math.max(0,f0-8))).toFixed(1)}" height="50" class="tint"/>`;
+   c+=`<line x1="${x0}" x2="${x1}" y1="${yb}" y2="${yb}" stroke="currentColor"/>`;
+   for(let h=1;h<=12;h++){const b=f0+24*Math.log2(h);if(b>195)break;const x=bx(b);c+=`<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${yb}" y2="${(yb-44/h**0.6).toFixed(1)}" stroke="var(--red)" stroke-width="2.4"/>`;}
+   c+=`<text x="${(bx(f0)-6).toFixed(1)}" y="${yb-30}" text-anchor="end" class="tt">${name}</text>`;
+ }
+ for(let b=0;b<=192;b+=24)c+=`<text x="${bx(b).toFixed(1)}" y="162" text-anchor="middle" class="sm">${b}</text>`;
+ c+=`<text x="${x1}" y="162" text-anchor="end" class="sm">bin</text>`;
+ $('comb').innerHTML=c;}
+
+// keyboard + bins
+{const W=1000,x0=40,x1=980,fmax=27.5*2**(195/24),fx=f=>x0+(x1-x0)*Math.log2(f/27.5)/Math.log2(fmax/27.5);
+ let c='';const kw=fx(27.5*2**(1/24))-fx(27.5*2**(-1/24));
+ for(let i=0;i<88;i++){const f=27.5*2**(i/12),pc=(21+i)%12,blk=[1,3,6,8,10].includes(pc);
+   c+=`<rect x="${(fx(f)-kw/2).toFixed(2)}" y="14" width="${kw.toFixed(2)}" height="40" fill="${blk?'currentColor':'var(--bg)'}" stroke="currentColor" stroke-width=".6"/>`;}
+ for(let b=0;b<196;b++){const x=fx(27.5*2**(b/24)),big=b%24===0;
+   c+=`<line x1="${x.toFixed(2)}" x2="${x.toFixed(2)}" y1="62" y2="${big?84:72}" stroke="${b>174?'var(--mute)':'var(--red)'}" stroke-width="${big?1.6:1}"/>`;
+   if(big)c+=`<text x="${x.toFixed(1)}" y="102" text-anchor="middle" class="sm">A${b/24}</text>`;}
+ c+=`<text x="${fx(4186)+8}" y="40" class="sm">overtones only</text>`;
+ $('kb').innerHTML=c;}
+
+// ring times
+{let r='',vals=[];
+ for(const [lab,b] of [['A0',0],['A1',24],['A2',48],['A3',72],['A4',96],['A5',120],['A6',144],['A7',168],['top bin',195]]){
+   const f=27.5*2**(b/24),w=2*Math.PI*f/16000,al=w*(2**(1/48)-1)/Math.sqrt(2**0.25-1);vals.push([lab,f,1/al/16]);}
+ const mx=vals[0][2];
+ for(const [lab,f,ms] of vals)r+=`<span>${lab} <span style="color:var(--mute)">${f<1000?f.toFixed(0)+' Hz':(f/1000).toFixed(1)+' kHz'}</span></span><i style="width:${Math.max(0.6,100*ms/mx).toFixed(1)}%"></i><span class="v">${ms<10?ms.toFixed(1):ms.toFixed(0)} ms</span>`;
+ $('ring').innerHTML=r;}
+
+// resonator demo
+{const svg=$('res');let mode='imp';
+ const tauOf=()=>3*Math.pow(200,$('tau').value/100);
+ const draw=()=>{
+   const W=svg.clientWidth,H=svg.clientHeight;if(!W||!H)return;
+   const tau=tauOf(),cyc=+$('cyc').value,g=Math.exp(-1/tau),th=2*Math.PI*cyc/100,T=400;
+   $('tauv').textContent=tau<10?tau.toFixed(1):tau.toFixed(0);$('cycv').textContent=cyc.toFixed(1);
+   let hr=0,hi=0;const re=[],ab=[];
+   for(let t=0;t<T;t++){const v=mode==='imp'?(t===0?1:0):1;const ar=g*Math.cos(th),ai=g*Math.sin(th);
+     const nr=ar*hr-ai*hi+(1-g)*v,ni=ar*hi+ai*hr;hr=nr;hi=ni;re.push(hr);ab.push(Math.hypot(hr,hi));}
+   const m=Math.max(...ab)||1,L=34,R=10,Tp=12,B=26,y=v=>Tp+(H-Tp-B)*(1-v/m)/2,x=t=>L+(W-L-R)*t/(T-1);
+   const pts=a=>a.map((v,t)=>x(t).toFixed(1)+','+y(v).toFixed(1)).join(' ');
+   const neg=ab.map(v=>-v);
+   svg.innerHTML=`<line x1="${L}" x2="${W-R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)"/>`+
+     `<polyline points="${pts(ab)}" fill="none" stroke="currentColor" stroke-dasharray="4 4" stroke-width="1.2"/>`+
+     `<polyline points="${pts(neg)}" fill="none" stroke="currentColor" stroke-dasharray="4 4" stroke-width="1.2"/>`+
+     `<polyline points="${pts(re)}" fill="none" stroke="var(--red)" stroke-width="2"/>`+
+     `<text x="${L-6}" y="${y(m)+4}" text-anchor="end" class="sm">+</text><text x="${L-6}" y="${y(-m)+4}" text-anchor="end" class="sm">−</text>`+
+     `<text x="${L}" y="${H-6}" class="sm">step 0</text><text x="${W-R}" y="${H-6}" text-anchor="end" class="sm">${W<420?'400':'step 400'}</text>`;
+   $('resread').textContent=`|g| = ${g.toFixed(4)}   θ = ${th.toFixed(3)} rad   biggest |h| = ${m.toPrecision(3)}${mode==='imp'?' (a kick of 1 lets in only 1 − |g|)':''}`;
+ };
+ const ro=new ResizeObserver(draw);ro.observe(svg);
+ $('tau').addEventListener('input',draw);$('cyc').addEventListener('input',draw);
+ const setMode=md=>{mode=md;$('b-imp').setAttribute('aria-pressed',md==='imp');$('b-hold').setAttribute('aria-pressed',md==='hold');draw();};
+ $('b-imp').addEventListener('click',()=>setMode('imp'));$('b-hold').addEventListener('click',()=>setMode('hold'));
+ draw();}
+}
+</script>
+</body>
+</html>

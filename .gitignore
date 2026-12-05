@@ -1,0 +1,25 @@
+# Big or local things stay out of the repository
+/data/*
+!/data/tuning/
+/data/tuning/stereo_notes.npz
+/data/tuning/notes.npz
+/runs/
+/samples/
+__pycache__/
+*.pyc
+build/
+/cpp/models/
+/cpp/models48/
+/cpp/*.bin
+/cpp/*.so
+/cpp/chain
+/cpp/chain16
+/cpp/piano
+/cpp/piano16
+/cpp/osc48
+/cpp/osc_bench
+/cpp/test_core
+/cpp/np_bench
+*.wav
+.DS_Store
+/data/tuning/smd_tables.npz
