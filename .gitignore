@@ -22,4 +22,3 @@ build/
 /cpp/np_bench
 *.wav
 .DS_Store
-/data/tuning/smd_tables.npz

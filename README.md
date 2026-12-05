@@ -106,5 +106,11 @@ Curtis Hawthorne, Andriy Stasyuk, Adam Roberts, Ian Simon, Cheng-Zhi Anna Huang,
 Erich Elsen, Jesse Engel and Douglas Eck. "Enabling Factorized Piano Music Modeling and Generation
 with the MAESTRO Dataset." ICLR 2019. The example MIDI files in `examples/midi/` are from MAESTRO.
 
+`data/tuning/smd_tables.npz` is measured from the Saarland Music Data (SMD, version 2,
+[Zenodo record 13753319](https://zenodo.org/records/13753319), CC BY-NC-SA 3.0, which allows
+adaptations under a later version of the same license): Meinard Müller, Verena Konz, Wolfgang
+Bogler and Vlora Arifi-Müller. "Saarland Music Data (SMD)." Late-Breaking and Demo Session of the
+12th International Conference on Music Information Retrieval (ISMIR), 2011.
+
 Used by the build, under their own licenses: [JUCE](https://juce.com) (downloaded at build time;
 AGPLv3 or JUCE's own licenses) and [SIMDe](https://github.com/simd-everywhere/simde) (MIT).
