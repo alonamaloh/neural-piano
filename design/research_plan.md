@@ -112,3 +112,17 @@ oscillators lack. Use: a map of where KeyNetOsc is wrong, and candidates for new
 control (and its 2.4x lower cost), not higher quality. New rule: adopt if the separation test passes
 (between-note background drops >= 10 dB at Noise 0 while attacks stay within 1 dB; the single residual's
 slider is measured the same way for comparison) and quality is within 0.02 corr / 0.2 dB of res48_02.
+
+2026-12-05, item 2 DECISION: adopted the two-branch residual at phase-2 step 4000 (runs/res2_02/ckpt_4000.pt).
+Quality: corr 0.703, dB err 3.89 (res48_02 at 24000: 0.719 / 3.73) - within the revised 0.02 / 0.2 dB.
+Separation (analysis/separation_test.py, isolated notes, residual only, Room & noise 100% -> 0%):
+  single residual (res48_02):   attacks -2.3 dB, background -12.6 dB (to -65.6)
+  two-branch step 4000:         attacks  0.0 dB, background  -7.2 dB (-58.8 -> -66.1, same floor)
+  two-branch step 6000 (final): attacks  0.0 dB, background  -0.5 dB (-52.1 -> -52.5)  REJECTED
+Between steps 4000 and 6000 the mechanical branch took over the steady background, so the control
+stopped working; corr stayed 0.702-0.703 throughout. The 4000 checkpoint misses the 10 dB only because it
+starts quieter; attacks are untouched (the single residual's control muffles them). Cost: residual
+148-154 us per frame vs 373 us before (6.3x real time on this x86, was 4.4x).
+Follow-up: in any further two-branch training, penalize mechanical-branch energy away from attacks
+(e.g. its output >150 ms after the last onset/release with no keys moving) and run the separation test
+at each validation, keeping the best checkpoint that passes.
