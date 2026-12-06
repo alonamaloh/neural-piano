@@ -171,6 +171,8 @@ def main():
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--val-every", type=int, default=1000)
     ap.add_argument("--w-over", type=float, default=0.0, help="weight of the one-sided over-production penalty")
+    ap.add_argument("--over-margin", type=float, default=3.0, help="dB louder than real before the penalty starts")
+    ap.add_argument("--over-split", type=float, default=2000.0, help="Hz: full weight above, 0.3 below (0: full weight everywhere)")
     ap.add_argument("--extra-data", help="another dataset trained as one more year (e.g. data/smd48)")
     ap.add_argument("--extra-label", default="3000")
     ap.add_argument("--extra-weight", type=float, default=0.2)
@@ -307,7 +309,7 @@ def main():
                 adv, fm = g_adv_loss(fo), fm_loss(ro, fo)
             loss = 45 * (L["l1"] + L["sc"]) + 20 * L["bank"] + 10 * L["band"] + 10 * L["low"] + adv + 2 * fm
             if args.w_over:
-                lo = over_loss(y, x)
+                lo = over_loss(y, x, margin_db=args.over_margin, f_split=args.over_split)
                 loss = loss + args.w_over * lo
                 st["over_db"] = lo.item() * 20 / 2.302585
             st |= dict(d=ld.item(), adv=adv.item(), fm=fm.item(), l1=L["l1"].item(), bank_db=L["bank"].item() * 10 / 2.302585)

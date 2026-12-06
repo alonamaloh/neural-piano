@@ -233,3 +233,11 @@ also thickens lines. (b) User: impose fewer hand-made constraints. Inventory: sm
 on the audio it produces; room tail shape, fixed ambient bands, mech gate, no resonators in the mech branch.
 Proposal (after tonight's runs): end-to-end audio training of the tone network through the differentiable
 oscillators; learned small per-partial frequency motion + fine noise near partials.
+
+2026-12-06 00:15, user: hammer noise at -8 dB sounds closest, "but something different in its nature".
+analysis/attack_noise_shape.py (150 isolated notes, generic piano): attack noise between partials relative to the tone,
+real / ours: 0-10 ms 125-500 Hz -10.4 / -27.0, 500-2k -18.1 / -32.7, 2-8k -45.0 / -45.6, 8-16k -60.0 / -50.5;
+10-30 ms -2.5 / -12.7, -11.2 / -13.2, -45.3 / -44.1, -59.6 / -49.0; 30-80 ms -4.9 / -7.5, ..., 8-16k -60.1 / -51.4.
+Real action noise = low thud (125-2000 Hz, first 30 ms); ours = almost no thud, +9..+11 dB too much above 8 kHz.
+res2_06 penalty raised before start: --w-over 30 --over-margin 1.5 --over-split 0 (cuts the click/hiss).
+Next: attack-weighted loss (first 50 ms after onsets) in the noise training for the missing thud; then end-to-end.
