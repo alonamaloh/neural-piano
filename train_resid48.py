@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import soundfile as sf
 import torch
+import torch.utils.checkpoint
 
 import stage1
 from data48 import Corpus48
@@ -101,12 +102,19 @@ def render_osc(q, freqs, n_samples, seed=0, chunk=256, floor=1e-5, year=None):
         for s in range(0, len(on), chunk):
             j = on[s:s + chunk]
             a = A[b, j]                                                     # [m, nc, T]
-            ai = a[..., i0] * (1 - wt) + a[..., i0 + 1] * wt                # [m, nc, n]
             ph = torch.rand(len(j), device=q.device, generator=g, dtype=torch.float64) * 2 * np.pi
-            arg = ((2 * np.pi * f[b, j].double()[:, None] * n / SR + ph[:, None]) % (2 * np.pi)).float()
-            out[b, 0] += (ai[:, 0] * torch.cos(arg)).sum(0)
-            out[b, 1] += (ai[:, 1] * torch.cos(arg + dph[b, j][:, None])).sum(0)
+            if a.requires_grad:      # end-to-end training: recompute the waveforms in the backward pass instead of storing them
+                out[b] += torch.utils.checkpoint.checkpoint(_osc_chunk, a, f[b, j], ph, dph[b, j], i0, wt, n, use_reentrant=False)
+            else:
+                out[b] += _osc_chunk(a, f[b, j], ph, dph[b, j], i0, wt, n)
     return out
+
+
+def _osc_chunk(a, fj, ph, dphj, i0, wt, n):
+    """Sum of one chunk of partials: a [m, 2, T] frame amplitudes -> [2, n] audio (L, R with the stereo phase)."""
+    ai = a[..., i0] * (1 - wt) + a[..., i0 + 1] * wt                        # [m, 2, n]
+    arg = ((2 * np.pi * fj.double()[:, None] * n / SR + ph[:, None]) % (2 * np.pi)).float()
+    return torch.stack([(ai[:, 0] * torch.cos(arg)).sum(0), (ai[:, 1] * torch.cos(arg + dphj[:, None])).sum(0)])
 
 
 def chain(S1, R, bank, audio, ev, year, n_burn, ctx, dev, grad=True, noise_seed=None, osc_seed=0):

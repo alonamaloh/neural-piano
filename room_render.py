@@ -12,6 +12,7 @@ import math
 
 import numpy as np
 import torch
+import torch.utils.checkpoint
 
 SR, HOP = 48000, 96
 
@@ -65,11 +66,19 @@ def render_wet(qt, freqs, n_samples, seed=0, wander=0.05, floor=1e-5):
         for s in range(0, len(on), 256):
             j = on[s:s + 256]
             a = A[b, j]                                                        # [m, nc, T]
-            ai = a[..., i0] * (1 - wt) + a[..., i0 + 1] * wt
-            for c in range(nc):
-                ph0 = torch.rand(len(j), device=qt.device, generator=gen, dtype=torch.float64) * 2 * math.pi
-                walk = torch.cumsum(torch.randn(len(j), T, device=qt.device, generator=gen, dtype=torch.float64) * wander, 1)
-                wk = walk[:, i0] * (1 - wt.double()) + walk[:, i0 + 1] * wt.double()            # [m, n]
-                arg = (2 * math.pi * f[b, j].double()[:, None] * n / SR + ph0[:, None] + wk) % (2 * math.pi)
-                out[b, c] += (ai[:, c] * torch.cos(arg).float()).sum(0)
+            ph0 = [torch.rand(len(j), device=qt.device, generator=gen, dtype=torch.float64) * 2 * math.pi for _ in range(nc)]
+            walk = [torch.cumsum(torch.randn(len(j), T, device=qt.device, generator=gen, dtype=torch.float64) * wander, 1) for _ in range(nc)]
+            args = (a, f[b, j], torch.stack(ph0), torch.stack(walk), i0, wt, n)
+            out[b] += torch.utils.checkpoint.checkpoint(_wet_chunk, *args, use_reentrant=False) if a.requires_grad else _wet_chunk(*args)
     return out
+
+
+def _wet_chunk(a, fj, ph0, walk, i0, wt, n):
+    """One chunk of wet oscillators: a [m, nc, T] -> [nc, n]; ph0 [nc, m], walk [nc, m, T] (random, fixed)."""
+    ai = a[..., i0] * (1 - wt) + a[..., i0 + 1] * wt
+    outs = []
+    for c in range(a.shape[1]):
+        wk = walk[c][:, i0] * (1 - wt.double()) + walk[c][:, i0 + 1] * wt.double()          # [m, n]
+        arg = (2 * math.pi * fj.double()[:, None] * n / SR + ph0[c][:, None] + wk) % (2 * math.pi)
+        outs.append((ai[:, c] * torch.cos(arg).float()).sum(0))
+    return torch.stack(outs)
