@@ -241,3 +241,21 @@ real / ours: 0-10 ms 125-500 Hz -10.4 / -27.0, 500-2k -18.1 / -32.7, 2-8k -45.0 
 Real action noise = low thud (125-2000 Hz, first 30 ms); ours = almost no thud, +9..+11 dB too much above 8 kHz.
 res2_06 penalty raised before start: --w-over 30 --over-margin 1.5 --over-split 0 (cuts the click/hiss).
 Next: attack-weighted loss (first 50 ms after onsets) in the noise training for the missing thud; then end-to-end.
+
+2026-12-06 ~02:30, results of tonight's runs (tone s1_osc_07 --w-peak 1.0 with SMD; noise res2_06 --w-over 30, margin 1.5 dB):
+- separation drifted again: background drop 10.9 / 8.1 / 5.4 / 3.5 / 2.0 / 1.4 dB at steps 500..3000; chose step 1500.
+- room recalibrated (ckpt_1500_cal): room tone render - real -2.4/-1.5/-0.9/-0.7 dB (50-200/200-1k/1k-4k/4k-16k).
+- full plugin vs real (12 clips, Reverb 70%): new 0.645 / 4.33 dB vs v0.2 0.661 / 4.19: WORSE.
+- overall level: -0.7 dB (v0.2 -1.2), loudness slope unchanged (-0.18): --w-peak did not restore dynamics.
+- isolated notes: lowest-octave fundamental -5.7 dB (v0.2 -3.4): worse; treble upper partials still +3..+6 dB.
+- attack noise: 8-16 kHz excess down to +5 dB (was +9.5); the low thud still missing (125-500 Hz -14 / -9 dB).
+Verdict by the numbers: not better than v0.2. The over-production penalty helped the high click; the
+loudness-weighted tone loss did not help bass or dynamics and cost overall match. Listening page published
+(samples/r6_listen); decision after the user listens.
+
+2026-12-06: END-TO-END TONE TRAINING (agreed with the user). train_resid2.py --train-tone: the tone network gets
+gradients from the audio losses through the differentiable oscillators (render_osc), the hall tail (wet_power /
+render_wet) and the frozen noise network (via its mech/floor/pred inputs); partial frequencies are used as fixed.
+Anchor: --w-frame 10 x the tone network's frame error vs the real audio's frames. Smoke test: 9.9 GiB, 0.56 steps/s,
+batch 2, burn 0.5 s. Run runs/e2e_01: from s1_osc_06 (not the --w-peak model, which tested worse), noise network
+res2_06 step 1500 cal, 6000 steps, copies every 1000 (s1.pt = the tone network in stage-1 format).

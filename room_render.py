@@ -24,7 +24,7 @@ def bins_at(freqs, nb=228):
 
 def partial_room(room_a, room_g, freqs):
     """room_a/g [B, nc, nb] -> per partial [B, nc, 88, P] (interpolated at the partial's frequency)."""
-    i0, w = bins_at(freqs)                                        # [B, 88, P]
+    i0, w = bins_at(freqs.detach())                               # [B, 88, P]
     B, nc, nb = room_a.shape
     idx0 = i0.reshape(B, 1, -1).expand(B, nc, -1)
     idx1 = (i0 + 1).clamp(max=nb - 1).reshape(B, 1, -1).expand(B, nc, -1)
@@ -33,7 +33,6 @@ def partial_room(room_a, room_g, freqs):
     return f(room_a), f(room_g)
 
 
-@torch.no_grad()
 def wet_power(q, a, g):
     """q [B, T, nc, 88, P] dry partial power per frame -> tail power per frame (same shape):
     X(t) = a X(t-1) + g q(t), tail(t) = a X(t-1). a, g: per partial, [B, nc, 88, P] (or any shape with that many elements)."""
@@ -49,14 +48,13 @@ def wet_power(q, a, g):
     return (a[:, None] * prev).reshape(q.shape)
 
 
-@torch.no_grad()
 def render_wet(qt, freqs, n_samples, seed=0, wander=0.05, floor=1e-5):
     """Wet oscillators: qt [B, T, nc, 88, P] tail power -> [B, nc, n_samples].
     Amplitude 2 sqrt(qt e^-16), interpolated between frame centres; phase random per channel,
     plus a random walk of std `wander` radians per frame."""
     B, T, nc, K, P = qt.shape
-    A = 2 * torch.sqrt(qt * math.exp(-16.0)).permute(0, 3, 4, 2, 1).reshape(B, K * P, nc, T)
-    f = freqs.reshape(B, K * P)
+    A = 2 * torch.sqrt(qt * math.exp(-16.0) + 1e-20).permute(0, 3, 4, 2, 1).reshape(B, K * P, nc, T)
+    f = freqs.detach().reshape(B, K * P)
     gen = torch.Generator(device=qt.device).manual_seed(seed)
     out = torch.zeros(B, nc, n_samples, device=qt.device)
     n = torch.arange(n_samples, device=qt.device, dtype=torch.float64)

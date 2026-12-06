@@ -60,10 +60,9 @@ def osc_audio(info, kc, n, seed, year):
     return osc
 
 
-@torch.no_grad()
-def stage1_all(S1, ev, year, n_frames, dev):
+def stage1_all(S1, ev, year, n_frames, dev, grad=False):
     feats = stage1.frame_features({k: v.to(dev) for k, v in ev.items()}, n_frames, dev)
-    with torch.autocast("cuda", dtype=torch.bfloat16):
+    with torch.set_grad_enabled(grad), torch.autocast("cuda", dtype=torch.bfloat16):
         pred, _, info = S1(feats, None, year, parts=True)
     return pred.float(), {k: (v.float() if torch.is_tensor(v) else v) for k, v in info.items()}
 
@@ -176,6 +175,9 @@ def main():
     ap.add_argument("--extra-data", help="another dataset trained as one more year (e.g. data/smd48)")
     ap.add_argument("--extra-label", default="3000")
     ap.add_argument("--extra-weight", type=float, default=0.2)
+    ap.add_argument("--train-tone", action="store_true", help="end-to-end: train the tone network from the audio (noise network frozen)")
+    ap.add_argument("--lr-tone", type=float, default=2e-5)
+    ap.add_argument("--w-frame", type=float, default=10.0, help="anchor: weight of the tone network's frame error vs the real frames")
     ap.add_argument("--freeze-mech", action="store_true", help="train the room (ambient) branch only")
     ap.add_argument("--init-ema", action="store_true", help="start from the --init checkpoint's averaged (EMA) weights")
     ap.add_argument("--keep-every", type=int, default=0, help="keep a copy of the checkpoint every N steps (pick by separation test)")
@@ -195,16 +197,23 @@ def main():
     n_burn, n_len, ctx = int(args.burn * SR), int(args.len * SR), int(args.ctx * SR)
 
     ck1 = torch.load(args.stage1, map_location=dev, weights_only=False)
-    S1 = build_stage1(ck1["config"], checkpoint=False).to(dev).eval().requires_grad_(False)
+    S1 = build_stage1(ck1["config"], checkpoint=args.train_tone).to(dev).eval().requires_grad_(False)
     S1.load_state_dict(ck1["ema"], strict=False)
     mech_b = MechBranch(Cf=args.Cf, Cs=args.Cs).to(dev)
     amb_b = AmbientBranch().to(dev)
-    if args.freeze_mech:                       # only the room branch learns (keeps "Room & noise" from losing the background)
+    if args.train_tone:                        # end-to-end: the tone network learns from the audio; the noise network is frozen
+        mech_b.requires_grad_(False); amb_b.requires_grad_(False)
+        S1.requires_grad_(True)
+        keep = getattr(S1, "NO_DECAY", ())
+        params = [p for p in S1.parameters()]
+        ema_s1 = copy.deepcopy(S1).requires_grad_(False)
+        ema_s1.checkpoint = False
+    elif args.freeze_mech:                     # only the room branch learns (keeps "Room & noise" from losing the background)
         mech_b.requires_grad_(False)
         params = list(amb_b.parameters())
     else:
         params = list(mech_b.parameters()) + list(amb_b.parameters())
-    opt = torch.optim.AdamW(params, lr=args.lr, betas=(0.8, 0.99), weight_decay=0.0)
+    opt = torch.optim.AdamW(params, lr=args.lr_tone if args.train_tone else args.lr, betas=(0.8, 0.99), weight_decay=0.0)
     Rt = None
     if distill:
         ckt = torch.load(args.distill, map_location=dev)
@@ -219,6 +228,8 @@ def main():
         ck = torch.load(ckpt_path, map_location=dev)
         mech_b.load_state_dict(ck["mech"]); amb_b.load_state_dict(ck["amb"]); opt.load_state_dict(ck["opt"])
         if D is not None and "D" in ck: D.load_state_dict(ck["D"]); opt_d.load_state_dict(ck["opt_d"])
+        if args.train_tone and "s1" in ck:
+            S1.load_state_dict(ck["s1"]); ema_s1.load_state_dict(ck["ema_s1"])
         step = ck["step"]
         print(f"resumed at step {step}")
     else:
@@ -248,6 +259,11 @@ def main():
         d = dict(mech=mech_b.state_dict(), amb=amb_b.state_dict(), ema_mech=ema_m.state_dict(), ema_amb=ema_a.state_dict(),
                  opt=opt.state_dict(), step=step, config=config, stage1=args.stage1)
         if D is not None: d |= dict(D=D.state_dict(), opt_d=opt_d.state_dict())
+        if args.train_tone:
+            d |= dict(s1=S1.state_dict(), ema_s1=ema_s1.state_dict())
+            # the tone network in the usual stage-1 format (export_osc48.py --stage1, the analysis tools)
+            s1ck = dict(config=ck1["config"], ema=ema_s1.state_dict(), step=step, init=args.stage1)
+            torch.save(s1ck, os.path.join(args.out, "s1.pt.tmp")); os.replace(os.path.join(args.out, "s1.pt.tmp"), os.path.join(args.out, "s1.pt"))
         torch.save(d, ckpt_path + ".tmp"); os.replace(ckpt_path + ".tmp", ckpt_path)
 
     bq = queue.Queue(maxsize=6)
@@ -282,7 +298,7 @@ def main():
         yr = yr.to(dev)
         for g in opt.param_groups:
             g["lr"] = args.lr * min(1.0, (step + 1) / args.warmup)
-        pred, info = stage1_all(S1, ev, yr, kc + kt, dev)
+        pred, info = stage1_all(S1, ev, yr, kc + kt, dev, grad=args.train_tone)
         m_audio, a_audio = run_resid2(mech_b, amb_b, info, pred, kc, n_burn, n_len, dev, bank, gen)
         y_res = m_audio + a_audio
         st = {}
@@ -308,6 +324,12 @@ def main():
                 ro, fo = D(xd), D(yd)
                 adv, fm = g_adv_loss(fo), fm_loss(ro, fo)
             loss = 45 * (L["l1"] + L["sc"]) + 20 * L["bank"] + 10 * L["band"] + 10 * L["low"] + adv + 2 * fm
+            if args.train_tone and args.w_frame:      # anchor: the tone network's frames still match the real audio's frames
+                with torch.no_grad():
+                    tf = norm_frames48(bank_lb, audio[..., n_burn:pre + n_burn + n_len], 1)[:, -(n_len // HOP):]   # warm-up + main part only
+                lf = (pred[:, -(n_len // HOP):] - tf).abs().mean()
+                loss = loss + args.w_frame * lf
+                st["frame_db"] = lf.item() * 3 * 10 / 2.302585
             if args.w_over:
                 lo = over_loss(y, x, margin_db=args.over_margin, f_split=args.over_split)
                 loss = loss + args.w_over * lo
@@ -321,6 +343,8 @@ def main():
         with torch.no_grad():
             torch._foreach_lerp_(list(ema_m.parameters()) + list(ema_a.parameters()),
                                  list(mech_b.parameters()) + list(amb_b.parameters()), 0.001)
+            if args.train_tone:
+                torch._foreach_lerp_(list(ema_s1.parameters()), list(S1.parameters()), 0.002)
         st["amb_db"] = 10 * np.log10((a_audio[..., n_burn:].float() ** 2).mean().item() / max((y_res[..., n_burn:].float() ** 2).mean().item(), 1e-20) + 1e-20)
         for k, v in st.items():
             acc.setdefault(k, []).append(v)
@@ -335,7 +359,7 @@ def main():
             if args.keep_every and step % args.keep_every == 0:
                 shutil.copy(ckpt_path, os.path.join(args.out, f"ckpt_{step}.pt"))
             if not distill or step % (2 * args.val_every) == 0 or step == args.steps:
-                r = eval2(S1, ema_m, ema_a, bank_lb, val_set, os.path.join(args.out, "samples", f"s{step}"), dev, bank)
+                r = eval2(ema_s1 if args.train_tone else S1, ema_m, ema_a, bank_lb, val_set, os.path.join(args.out, "samples", f"s{step}"), dev, bank)
                 print(f"step {step:7d}  VALIDATION chain: corr {r['corr']:+.3f}  dB err {r['db_err']:.2f}  hiss {r['hiss']:+.1f} dB  "
                       f"air {r['air']:+.1f} dB  width {r['width']:+.1f} dB  ambient share {r['amb_share_db']:+.1f} dB  "
                       f"line height {r['h_0.5-1k']:.1f}/{r['h_1-2k']:.1f}/{r['h_2-4k']:.1f} dB", flush=True)

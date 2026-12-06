@@ -80,14 +80,15 @@ def stereo_phase(dev):
     return _PHASE[dev]
 
 
-@torch.no_grad()
 def render_osc(q, freqs, n_samples, seed=0, chunk=256, floor=1e-5, year=None):
     """q [B, T, 2, 88, P] at 500 Hz, freqs [B, 88, P] -> [B, 2, n_samples] (GPU, chunked over partials).
     year [B] (indices into YEARS): the right channel's partials get the measured L/R phase offsets."""
     B, T, nc, K, P = q.shape
-    A = 2 * torch.sqrt(q * np.exp(-16.0))                                   # amplitude per frame
+    # differentiable in q (end-to-end training); frequencies are used as fixed (gradients through cos(2 pi f t)
+    # would be useless); without gradients (q from a frozen model) no graph is built
+    A = 2 * torch.sqrt(q * np.exp(-16.0) + 1e-20)                          # amplitude per frame
     A = A.permute(0, 3, 4, 2, 1).reshape(B, K * P, nc, T)
-    f = freqs.reshape(B, K * P)
+    f = freqs.detach().reshape(B, K * P)
     dph = stereo_phase(q.device)[year].reshape(B, K * P) if year is not None else torch.zeros(B, K * P, device=q.device)
     g = torch.Generator(device=q.device).manual_seed(seed)
     out = torch.zeros(B, nc, n_samples, device=q.device)
