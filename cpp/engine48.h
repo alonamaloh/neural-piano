@@ -373,12 +373,39 @@ struct ResVoc {
 };
 
 // Ambient branch: frame-rate MLP -> per band and channel amplitude of filtered Gaussian noise (resid2.AmbientBranch)
+// Fast unit-variance noise for the band filters: 8 interleaved xorshift32 streams, each sample the sum of two
+// uniforms (triangular, scaled to variance 1). The band filters average many samples, so their outputs are
+// Gaussian like the training's (numpy normal) noise; the input needs only the right variance and no correlation.
+struct FastNoise {
+    uint32_t st[8];
+    explicit FastNoise(uint64_t seed) {
+        for (int j = 0; j < 8; ++j) {
+            uint64_t z = seed + 0x9E3779B97F4A7C15ull * (j + 1);
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+            st[j] = static_cast<uint32_t>(z ^ (z >> 31)) | 1u;
+        }
+    }
+    void fill(float* out, int n) {                        // n: multiple of 8
+        const float k = 2.4494897f / 16777216.0f;           // sqrt(6) / 2^24
+        for (int i = 0; i < n; i += 8)
+            for (int j = 0; j < 8; ++j) {
+                uint32_t x = st[j];
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                const float a = static_cast<float>(x >> 8);
+                x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+                const float b = static_cast<float>(x >> 8);
+                st[j] = x;
+                out[i + j] = (a + b - 16777216.0f) * k;
+            }
+    }
+};
+
 struct AmbStream {
     const ResVoc& m;
     std::vector<float> s, A, A_prev, z;          // smoothed loudness; amplitudes; filter states [2][NB][2][2]
     std::vector<float> wn;                       // white noise [2][NB][HOP] (sized once)
     Buf x, h1, h2, o;
-    Rng rng;
+    FastNoise rng;
     bool first = true;
     static constexpr int HOP = 96;
     AmbStream(const ResVoc& m_, uint64_t seed) : m(m_), rng(seed * 7919 + 13) {
@@ -415,7 +442,7 @@ struct AmbStream {
         for (int i = 0; i < 2 * NB; ++i) { A_prev[i] = A[i]; A[i] = std::exp(o[i]); }
         if (first) { A_prev = A; first = false; }
         wn.resize(static_cast<size_t>(2) * NB * HOP);           // independent noise per band (powers add)
-        rng.gaussians(wn.data(), static_cast<int>(wn.size()));
+        rng.fill(wn.data(), static_cast<int>(wn.size()));
         for (int c = 0; c < 2; ++c) {
             float* y = audio + c * HOP;
             for (int t = 0; t < HOP; ++t) y[t] = 0.0f;
