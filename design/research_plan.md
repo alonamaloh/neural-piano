@@ -287,3 +287,20 @@ single notes). Joint run runs/joint_01: tone (from e2e_01) + both noise branches
 together; separation penalty --w-sep 1 --sep-db 25 (quiet frames from the MIDI); gradients clipped per part (the
 noise branches' norm is ~80x the tone network's: clipped together, the tone network barely moved). Plugin default
 Reverb 70% -> 100%. Per-year hall level correction (2013, 2015 too reverberant) after this run, on its model.
+
+2026-12-06 ~15:00, JOINT RESULTS (runs/joint_01 step 6000; validation 0.706 / 3.93 dB):
+- full plugin vs real (12 clips; v0.2 at Reverb 70%, the others 100% with the noise tail): joint 0.678 / 4.03 (best),
+  v0.2 0.661 / 4.19, e2e 0.649 / 4.24 (its frozen noise network never saw the noise tail).
+- separation: still broken in every checkpoint (background -0.2..-0.5 dB at Room & noise 0): the penalty never undid the
+  background routed through the hammer branch. DECISION pending: engine-side MIDI gate for the control.
+- attack: thud 10-30 ms right (-2.9 vs -2.5 dB), first 10 ms missing (125-500 Hz -25.0 vs -10.4; 500-2k -30.7 vs -18.1);
+  above 2 kHz now too weak (-5..-10 dB): the over-production penalty overshoots.
+- treble notes (C5-C7, 80 isolated notes, user: "right hand sounds like oscillators only"): first 10 ms 7-10 dB too
+  weak in every version (real 125-500 / 500-2k: -10.8 / -10.9 dB; joint -20.4 / -21.1); timing only 1-2 ms late
+  (attack within 10 dB of peak: real 6 ms, v0.2 7, joint 8). Cause: losses use long windows; a 5 ms click barely counts.
+- partials: low-bass fundamental +0.4 dB (fixed); treble upper partials still +3..+6 dB too bright.
+- room tone -3..-11 dB (background turned down, partly routed via the hammer branch); hall level after releases within
+  ~1 dB overall; 2013 (+11.5 dB at 250-500 Hz) and 2015 (+6.4) too reverberant.
+- level -1.0 dB, loudness slope -0.21 (dynamics unchanged).
+Proposed next run (joint_02): attack-weighted loss (first 30 ms after onsets, short windows), weaker over-production
+penalty; engine gate for Room & noise; per-year hall correction (2013, 2015).
