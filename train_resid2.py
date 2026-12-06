@@ -36,6 +36,23 @@ from train_resid48 import ChainData, keynet_parts, render_osc, level_db, EVAL_FI
 from room_render import partial_room, wet_power, render_wet, noise_tail
 
 
+def attack_loss(y, x, ev, k0, nk, dev, win_s=0.03, n_fft=256, hop=64):
+    """The first win_s seconds after every key strike (from the MIDI), compared with a short window (n_fft 256: 5 ms):
+    mean |log magnitude difference| over those STFT frames. The other losses use long windows, in which a 5 ms
+    hammer click barely counts. Returns (loss, fraction of attack frames)."""
+    feats = stage1.frame_features({k: v.to(dev) for k, v in ev.items()}, k0 + nk, dev)[:, k0:]
+    enc = lambda t: math.log1p(t / 1e-3) / math.log1p(30.0 / 1e-3)
+    att = ((feats[..., 0:88] > 0) & (feats[..., 176:264] < enc(win_s))).any(-1)                       # [B, nk] 2 ms frames
+    win = torch.hann_window(n_fft, device=y.device)
+    Y = torch.stft(y.flatten(0, 1).float(), n_fft, hop, window=win, return_complex=True).abs()
+    X = torch.stft(x.flatten(0, 1).float(), n_fft, hop, window=win, return_complex=True).abs()
+    Ts = Y.shape[-1]
+    idx = (torch.arange(Ts, device=y.device) * hop // HOP).clamp(max=nk - 1)
+    m = att[:, idx].repeat_interleave(y.shape[1], 0).float()[:, None, :]                              # [B * ch, 1, Ts]
+    d = (torch.log(Y + 1e-5) - torch.log(X + 1e-5)).abs()
+    return (d * m).sum() / (m.sum() * Y.shape[1]).clamp(min=1.0), att.float().mean().item()
+
+
 def sep_loss(m, y, ev, k0, nk, dev, margin_db=25.0):
     """Hammer-and-key branch power m vs the whole output y per 2 ms frame, on the frames with no key struck in the last
     0.2 s and no key released in the last 0.15 s (from the MIDI): hinge on (m - y) above -margin_db, in units of 10 dB.
@@ -196,6 +213,7 @@ def main():
     ap.add_argument("--train-tone", action="store_true", help="end-to-end: train the tone network from the audio (noise network frozen)")
     ap.add_argument("--lr-tone", type=float, default=2e-5)
     ap.add_argument("--w-frame", type=float, default=10.0, help="anchor: weight of the tone network's frame error vs the real frames")
+    ap.add_argument("--w-att", type=float, default=0.0, help="weight of the attack loss (first 30 ms after strikes, 5 ms window)")
     ap.add_argument("--joint", action="store_true", help="with --train-tone: the noise network learns too")
     ap.add_argument("--w-sep", type=float, default=0.0, help="weight of the separation penalty (hammer branch quiet between notes)")
     ap.add_argument("--sep-db", type=float, default=25.0, help="the hammer branch must stay this far below the whole output between notes")
@@ -356,6 +374,10 @@ def main():
                 lf = (pred[:, -(n_len // HOP):] - tf).abs().mean()
                 loss = loss + args.w_frame * lf
                 st["frame_db"] = lf.item() * 3 * 10 / 2.302585
+            if args.w_att:                            # the hammer click: first 30 ms after each strike, short window
+                la, af = attack_loss(y, x, ev, kc + n_burn // HOP, n_len // HOP, dev)
+                loss = loss + args.w_att * la
+                st["att"] = la.item(); st["att_frac"] = af
             if args.w_sep:                            # separation: the hammer-and-key branch stays quiet between notes
                 ls_, qf = sep_loss(m_audio[..., n_burn:], y, ev, kc + n_burn // HOP, n_len // HOP, dev, args.sep_db)
                 loss = loss + args.w_sep * ls_
