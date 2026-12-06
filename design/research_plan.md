@@ -259,3 +259,16 @@ render_wet) and the frozen noise network (via its mech/floor/pred inputs); parti
 Anchor: --w-frame 10 x the tone network's frame error vs the real audio's frames. Smoke test: 9.9 GiB, 0.56 steps/s,
 batch 2, burn 0.5 s. Run runs/e2e_01: from s1_osc_06 (not the --w-peak model, which tested worse), noise network
 res2_06 step 1500 cal, 6000 steps, copies every 1000 (s1.pt = the tone network in stage-1 format).
+
+2026-12-06 ~08:45, END-TO-END RESULTS (runs/e2e_01, 6000 steps; validation 0.716 / 3.90 dB at the end):
+- full plugin vs real (12 clips, Reverb 70%): e2e 0.686 / 4.05 dB -- best so far (v0.2 0.661 / 4.19; noise retrain
+  0.645 / 4.33). With the room recalibrated: 0.670 / 4.25 (worse; recalibration not used).
+- THUD found: attack noise 125-500 Hz at 10-30 ms real -2.5 / e2e -2.8 dB (was -12.7); 30-80 ms -4.9 / -5.8.
+  Still missing in the first 10 ms (-10.4 / -23.6). Click above 8 kHz gone (-60.0 / -61.0, was +9.5 dB too much).
+- Partials: lowest-octave fundamental now +3.1 dB (was -3.4: overshoots); middle balanced; TREBLE upper partials
+  +4.6..+8.2 dB too strong (brighter than before).
+- Room: the tone network turned the steady background down (room tone -4..-11 dB) and routed some of it through the
+  hammer-and-key branch: separation test background -51.7 -> -52.6 dB (Room & noise barely works).
+- Level -1.0 dB, loudness slope -0.21 (dynamics unchanged).
+Next: joint training with the noise network unfrozen + a penalty on the hammer branch's output between notes
+(separation), and something against the bright treble; listening page samples/e2e_listen.
