@@ -695,6 +695,7 @@ struct Engine {
     Buf amb; std::vector<float> ambd;    // ambient audio, delayed like the oscillators (it has no PQMF delay)
     float gate = 0.0f;
     float g_osc = 1.0f, g_res = 1.0f;   // part gains (testing: oscillators only / residual only)
+    float g_mech = 1.0f;                // testing: gain of the hammer-and-key branch alone
     // "Room & noise" (0..1): level of the residual (hiss, room, noise floor) EXCEPT right after a note-on or a
     // pedal change, where it stays at full level for HOLD frames and fades over ~40 ms (hammer, key, pedal noise)
     float room = 1.0f;
@@ -813,8 +814,8 @@ struct Engine {
             const int w = (dpos + D + i) % n, r = (dpos + i) % n;
             dL[w] = osc[i]; dR[w] = osc[HOP + i];
             ambd[w] = ga * amb[i]; ambd[n + w] = ga * amb[HOP + i];
-            L[i] = g_res * (res[i] + ambd[r]) + g_osc * dL[r];
-            R[i] = g_res * (res[HOP + i] + ambd[n + r]) + g_osc * dR[r];
+            L[i] = g_res * (g_mech * res[i] + ambd[r]) + g_osc * dL[r];
+            R[i] = g_res * (g_mech * res[HOP + i] + ambd[n + r]) + g_osc * dR[r];
         }
         dpos = (dpos + HOP) % n;
         ++frame;

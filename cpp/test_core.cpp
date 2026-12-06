@@ -21,7 +21,7 @@ static void write_wav(const std::string& path, const std::vector<float>& L, cons
 int main(int argc, char** argv) {
     if (argc < 6) { std::fprintf(stderr, "usage: %s ko.bin res.bin events.bin out.wav SR [--block N|--random] [--seconds T] [--year Y]\n", argv[0]); return 2; }
     const double sr = std::atof(argv[5]);
-    int block = 256; bool random = false; double seconds = 20; int year = -1; bool osc_only = false, res_only = false; float room = 1.0f; bool room_gate = false; float reverb = 1.0f; float wander = -1.0f; bool shared_noise = false;
+    int block = 256; bool random = false; double seconds = 20; int year = -1; bool osc_only = false, res_only = false; float room = 1.0f; bool room_gate = false; float reverb = 1.0f; float wander = -1.0f; bool shared_noise = false; float mech_db = 0.0f;
     for (int i = 6; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--block") block = std::atoi(argv[++i]);
@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
         else if (a == "--reverb") reverb = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--wander") wander = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--shared-noise") shared_noise = true;
+        else if (a == "--mech-db") mech_db = static_cast<float>(std::atof(argv[++i]));
     }
     PluginCore core(argv[1], argv[2]);
     if (year >= 0) core.eng.set_year(year);
@@ -44,6 +45,7 @@ int main(int argc, char** argv) {
     core.eng.reverb = reverb;
     if (wander >= 0) core.eng.wb.WANDER = wander;
     core.eng.as.shared_noise = shared_noise;
+    core.eng.g_mech = std::pow(10.0f, mech_db / 20.0f);
     core.eng.room_mode = room_gate ? 0 : 1;
     if (osc_only) core.eng.g_res = 0.0f;
     if (res_only) core.eng.g_osc = 0.0f;
