@@ -282,3 +282,8 @@ analysis/noise_tail_norm.py), TailNoise in the engine (per-bin recursion on the 
 scaled by Reverb). About -19 dB below the whole output in a normal passage; 5.2x -> 4.9x real time.
 User: "Ah, this is much better!" DECISION: keep it. Next: the same noise tail in the training code (osc_audio), then
 the joint tone + noise training with the separation penalty; default Reverb to be set from the hall comparison.
+2026-12-06 ~11:20: training code got the noise hall tail (room_render.noise_tail, matches the engine within ~1 dB on
+single notes). Joint run runs/joint_01: tone (from e2e_01) + both noise branches (from res2_06 step 1500 cal) learn
+together; separation penalty --w-sep 1 --sep-db 25 (quiet frames from the MIDI); gradients clipped per part (the
+noise branches' norm is ~80x the tone network's: clipped together, the tone network barely moved). Plugin default
+Reverb 70% -> 100%. Per-year hall level correction (2013, 2015 too reverberant) after this run, on its model.

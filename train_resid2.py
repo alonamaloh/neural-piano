@@ -33,7 +33,23 @@ from midi_features import collate_events
 from resid2 import AmbientBranch, MechBranch, N_BANDS, make_noise_bank
 from stage1 import build_stage1
 from train_resid48 import ChainData, keynet_parts, render_osc, level_db, EVAL_FILES, EVAL_START, EVAL_SECONDS
-from room_render import partial_room, wet_power, render_wet
+from room_render import partial_room, wet_power, render_wet, noise_tail
+
+
+def sep_loss(m, y, ev, k0, nk, dev, margin_db=25.0):
+    """Hammer-and-key branch power m vs the whole output y per 2 ms frame, on the frames with no key struck in the last
+    0.2 s and no key released in the last 0.15 s (from the MIDI): hinge on (m - y) above -margin_db, in units of 10 dB.
+    Returns (loss, fraction of quiet frames)."""
+    feats = stage1.frame_features({k: v.to(dev) for k, v in ev.items()}, k0 + nk, dev)[:, k0:]       # [B, nk, 355]
+    enc = lambda t: math.log1p(t / 1e-3) / math.log1p(30.0 / 1e-3)
+    struck = (feats[..., 0:88] > 0) & (feats[..., 176:264] < enc(0.2))
+    released = (feats[..., 0:88] > 0) & (feats[..., 88:176] < 0.5) & (feats[..., 264:352] < enc(0.15))
+    quiet = ~(struck | released).any(-1)                                                               # [B, nk]
+    pm = m.float().pow(2).mean(1).unflatten(-1, (-1, HOP))[:, :nk].mean(-1)                            # [B, nk]
+    py = y.float().pow(2).mean(1).unflatten(-1, (-1, HOP))[:, :nk].mean(-1)
+    d = 10 * torch.log10((pm + 1e-12) / (py + 1e-12)) + margin_db
+    q = quiet.float()
+    return (torch.relu(d) * q).sum() / q.sum().clamp(min=1.0) / 10.0, q.mean().item()
 
 
 def over_loss(y, x, n_fft=2048, hop=512, margin_db=3.0, f_split=2000.0):
@@ -49,7 +65,7 @@ def over_loss(y, x, n_fft=2048, hop=512, margin_db=3.0, f_split=2000.0):
     return (torch.relu(d) * w).mean() / w.mean()
 
 
-def osc_audio(info, kc, n, seed, year):
+def osc_audio(info, kc, n, seed, year, bank=None, gen=None):
     """The oscillators as the plugin plays them: the dry partials, plus the learned hall tail (wet oscillators)
     when the tone model has a room (Reverb 100%)."""
     osc = render_osc(info["q"][:, kc:], info["freqs"], n, seed=seed, year=year)
@@ -57,6 +73,8 @@ def osc_audio(info, kc, n, seed, year):
         pa, pg = partial_room(info["room_a"], info["room_g"], info["freqs"])
         qt = wet_power(info["q"], pa, pg)                                    # tail over the whole clip, incl. context
         osc = osc + render_wet(qt[:, kc:], info["freqs"], n, seed=seed + 7919)
+        if bank is not None:                     # the hall tail of the noise (thud, action), as the engine plays it
+            osc = osc + noise_tail(info, kc, n, band_noise(bank, osc.shape[0], n, gen))
     return osc
 
 
@@ -128,7 +146,7 @@ def eval2(S1, mech_b, amb_b, bank_lb, val, out_dir, dev, bank):
         pred, info = stage1_all(S1, ev, yr, kc + n // HOP, dev)
         g = torch.Generator(device=dev).manual_seed(f)
         ma, aa = run_resid2(mech_b, amb_b, info, pred, kc, burn, EVAL_SECONDS * SR, dev, bank, g, grad=False)
-        osc = osc_audio(info, kc, n, f, yr)
+        osc = osc_audio(info, kc, n, f, yr, bank, g)
         cut = lambda z: z[..., burn:]
         y, real = cut(osc + ma + aa).clamp(-1, 1), torch.from_numpy(a)[None].to(dev)[..., pre + burn:]
         for name, z in (("chain", y), ("room0", cut(osc + ma)), ("mech", cut(ma)), ("ambient", cut(aa))):
@@ -178,6 +196,9 @@ def main():
     ap.add_argument("--train-tone", action="store_true", help="end-to-end: train the tone network from the audio (noise network frozen)")
     ap.add_argument("--lr-tone", type=float, default=2e-5)
     ap.add_argument("--w-frame", type=float, default=10.0, help="anchor: weight of the tone network's frame error vs the real frames")
+    ap.add_argument("--joint", action="store_true", help="with --train-tone: the noise network learns too")
+    ap.add_argument("--w-sep", type=float, default=0.0, help="weight of the separation penalty (hammer branch quiet between notes)")
+    ap.add_argument("--sep-db", type=float, default=25.0, help="the hammer branch must stay this far below the whole output between notes")
     ap.add_argument("--freeze-mech", action="store_true", help="train the room (ambient) branch only")
     ap.add_argument("--init-ema", action="store_true", help="start from the --init checkpoint's averaged (EMA) weights")
     ap.add_argument("--keep-every", type=int, default=0, help="keep a copy of the checkpoint every N steps (pick by separation test)")
@@ -201,10 +222,10 @@ def main():
     S1.load_state_dict(ck1["ema"], strict=False)
     mech_b = MechBranch(Cf=args.Cf, Cs=args.Cs).to(dev)
     amb_b = AmbientBranch().to(dev)
-    if args.train_tone:                        # end-to-end: the tone network learns from the audio; the noise network is frozen
-        mech_b.requires_grad_(False); amb_b.requires_grad_(False)
+    if args.train_tone:                        # end-to-end: the tone network learns from the audio (and, with --joint, the noise network)
+        if not args.joint:
+            mech_b.requires_grad_(False); amb_b.requires_grad_(False)
         S1.requires_grad_(True)
-        keep = getattr(S1, "NO_DECAY", ())
         params = [p for p in S1.parameters()]
         ema_s1 = copy.deepcopy(S1).requires_grad_(False)
         ema_s1.checkpoint = False
@@ -213,7 +234,12 @@ def main():
         params = list(amb_b.parameters())
     else:
         params = list(mech_b.parameters()) + list(amb_b.parameters())
-    opt = torch.optim.AdamW(params, lr=args.lr_tone if args.train_tone else args.lr, betas=(0.8, 0.99), weight_decay=0.0)
+    groups = [dict(params=params, lr=args.lr_tone if args.train_tone else args.lr)]
+    if args.train_tone and args.joint:
+        groups.append(dict(params=list(mech_b.parameters()) + list(amb_b.parameters()), lr=args.lr))
+        params = params + groups[1]["params"]
+    for g_ in groups: g_["base_lr"] = g_["lr"]
+    opt = torch.optim.AdamW(groups, betas=(0.8, 0.99), weight_decay=0.0)
     Rt = None
     if distill:
         ckt = torch.load(args.distill, map_location=dev)
@@ -297,7 +323,7 @@ def main():
         a, ev, yr = bq.get()
         yr = yr.to(dev)
         for g in opt.param_groups:
-            g["lr"] = args.lr * min(1.0, (step + 1) / args.warmup)
+            g["lr"] = g["base_lr"] * min(1.0, (step + 1) / args.warmup)
         pred, info = stage1_all(S1, ev, yr, kc + kt, dev, grad=args.train_tone)
         m_audio, a_audio = run_resid2(mech_b, amb_b, info, pred, kc, n_burn, n_len, dev, bank, gen)
         y_res = m_audio + a_audio
@@ -312,7 +338,7 @@ def main():
             st |= dict(l1=l1.item(), sc=sc.item(), band_db=lb.item() * 10 / 2.302585)
         else:
             audio = a.to(dev, non_blocking=True)
-            osc = osc_audio(info, kc, n_burn + n_len, step, yr)
+            osc = osc_audio(info, kc, n_burn + n_len, step, yr, bank, gen)
             yfull = osc + y_res
             y, x, y_burn = yfull[..., n_burn:], audio[..., pre + n_burn:], yfull[..., :n_burn].detach()
             xd, yd = x.flatten(0, 1), y.flatten(0, 1)
@@ -330,6 +356,10 @@ def main():
                 lf = (pred[:, -(n_len // HOP):] - tf).abs().mean()
                 loss = loss + args.w_frame * lf
                 st["frame_db"] = lf.item() * 3 * 10 / 2.302585
+            if args.w_sep:                            # separation: the hammer-and-key branch stays quiet between notes
+                ls_, qf = sep_loss(m_audio[..., n_burn:], y, ev, kc + n_burn // HOP, n_len // HOP, dev, args.sep_db)
+                loss = loss + args.w_sep * ls_
+                st["sep"] = ls_.item(); st["quiet"] = qf
             if args.w_over:
                 lo = over_loss(y, x, margin_db=args.over_margin, f_split=args.over_split)
                 loss = loss + args.w_over * lo
@@ -337,7 +367,9 @@ def main():
             st |= dict(d=ld.item(), adv=adv.item(), fm=fm.item(), l1=L["l1"].item(), bank_db=L["bank"].item() * 10 / 2.302585)
         opt.zero_grad(set_to_none=True)
         loss.backward()
-        st["gnorm"] = torch.nn.utils.clip_grad_norm_(params, 100.0).item()
+        gn = [torch.nn.utils.clip_grad_norm_(g_["params"], 100.0).item() for g_ in opt.param_groups]   # each part clipped on its own
+        st["gnorm"] = gn[0]
+        if len(gn) > 1: st["gnorm_noise"] = gn[1]
         opt.step()
         step += 1
         with torch.no_grad():

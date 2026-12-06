@@ -32,7 +32,7 @@ public:
                                                           juce::NormalisableRange<float>(0.0f, 100.0f, 1.0f), 100.0f));
         // the hall's echo on the partials (0: dry piano, for your own reverb); no effect with models without a hall tail
         l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"reverb", 1}, "Reverb",
-                                                          juce::NormalisableRange<float>(0.0f, 150.0f, 1.0f), 70.0f));
+                                                          juce::NormalisableRange<float>(0.0f, 150.0f, 1.0f), 100.0f));
         return l;
     }
 

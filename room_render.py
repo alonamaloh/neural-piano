@@ -82,3 +82,31 @@ def _wet_chunk(a, fj, ph0, walk, i0, wt, n):
         arg = (2 * math.pi * fj.double()[:, None] * n / SR + ph0[c][:, None] + wk) % (2 * math.pi)
         outs.append((ai[:, c] * torch.cos(arg).float()).sum(0))
     return torch.stack(outs)
+
+
+_NT = {}
+
+
+def noise_tail(info, kc, n_samples, band_noise, reverb=1.0):
+    """The hall tail of the noise (thud, action), as the engine's TailNoise: per bank bin X(t) = a X(t-1) + g P(t)
+    on the noise power P = e^{3 mech} (KeyNetOsc's mech frames, with EQ), tail = a X(t-1), summed per room band,
+    amplitude sqrt(c_band e^-16 band power) x reverb, linear ramps between frame centres, times independent band
+    noise. info: KeyNetOsc parts (mech [B, T, nc, nb], room_a / room_g [B, nc, nb]); band_noise [B, nc, NB, n].
+    Returns [B, nc, n] for the frames from kc on (the recursion runs over the whole clip, context included)."""
+    dev = info["mech"].device
+    if dev not in _NT:
+        import os
+        z = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data/tuning/noise_tail_norm.npz"))
+        _NT[dev] = (torch.tensor(z["band_of_bin"], dtype=torch.long, device=dev), torch.tensor(z["c_band"], dtype=torch.float32, device=dev))
+    bob, cb = _NT[dev]
+    P = torch.exp(3.0 * info["mech"].float().clamp(max=8.0))                     # [B, T, nc, nb]
+    tail = wet_power(P, info["room_a"], info["room_g"])[:, kc:]                    # [B, T', nc, nb]
+    B, T, nc, nb = tail.shape
+    NB = cb.shape[0]
+    S = torch.zeros(B, T, nc, NB, device=dev).index_add(3, bob, tail)              # band sums
+    A = reverb * torch.sqrt(cb * math.exp(-16.0) * S + 1e-20)                      # [B, T, nc, NB]
+    prev = torch.cat([A[:, :1], A[:, :-1]], 1)
+    ramp = (torch.arange(HOP, device=dev) + 1) / HOP
+    Ai = prev[:, :, None] + ramp[None, None, :, None, None] * (A - prev)[:, :, None]   # [B, T, HOP, nc, NB]
+    Ai = Ai.reshape(B, T * HOP, nc, NB).permute(0, 2, 3, 1)[..., :n_samples]
+    return (Ai * band_noise[..., :Ai.shape[-1]]).sum(2)
