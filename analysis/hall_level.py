@@ -90,7 +90,7 @@ def main():
     print(f"{'all':6s}" + "".join(f"{x:11.1f}" for x in np.median(v, 0)) + f"   {len(v)}")
     if outp:
         np.savez(outp, years=np.array(sorted(table)), corr=np.array([table[y] for y in sorted(table)]), bands=np.array(BANDS),
-                 all=np.median(v, 0))
+                 all=np.median(v, 0), counts=np.array([len(np.concatenate(per_year[y])) for y in sorted(table)]))
 
 
 if __name__ == "__main__":
