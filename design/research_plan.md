@@ -208,3 +208,17 @@ level/dynamics shortfall, not a separate missing component (room branch is -78..
 Plan: (1) tone: runs/s1_osc_07, loudness-weighted loss (stage1.py --w-peak 1.0) from s1_osc_06, MAESTRO+SMD;
 (2) noise network: retrain the hammer-and-key branch with a one-sided penalty on producing more than the real
 recording (above ~2 kHz especially) + keep its separation, with SMD; (3) tests + listening page.
+Correction (user, 2026-12-05): the Haydn excerpt is all staccato (notes 30-70 ms), sustain pedal up, soft pedal ~0.6
+down, E4 repeated every 0.2 s. Measured on E4 (loudness matched, ~60 ms resolution): fade between hits, real vs
+ours: h1 8.8 vs 1.9 dB (our fundamental lingers after staccato releases: blurry articulation), h2 6.0 vs 6.2,
+h3 2.0 vs 7.3; at the hit our h3 is +5.8 dB (harder tone; una corda should soften it). Chopin: long bass notes'
+fundamentals die too fast. So the fundamental's release/decay is wrong in both directions. New standing test
+cases for every tone model: staccato fades (this excerpt), una corda attack brightness, long bass decays.
+If s1_osc_07 does not fix them: give the damper an explicit learned release per key and partial.
+2026-12-06 00:xx: stripes above 5 kHz (user): the room branch's 24 band filters were all fed ONE white noise per
+channel (training bank and engine alike), so neighbouring bands interfered at their edges (flat-gain response
+-21.7..-3.3 dB, 18 dB ripple; independent noise per band: 1.4 dB). Fixed in resid2.make_noise_bank (new
+data/noise_bank.npy; old kept as noise_bank_shared_old.npy) and AmbStream (noise per band). With the old room
+branch weights the ripple only drops 2.7 -> 2.3 dB (it learned levels compensating the dips): res2_06 retrains
+it. Cost: residual 148 -> 214 us per frame (Box-Muller per band): a fast vectorized generator is needed.
+Also a 16 kHz tone from the hammer-and-key branch (PQMF seam): check that --w-over removes it.

@@ -376,6 +376,7 @@ struct ResVoc {
 struct AmbStream {
     const ResVoc& m;
     std::vector<float> s, A, A_prev, z;          // smoothed loudness; amplitudes; filter states [2][NB][2][2]
+    std::vector<float> wn;                       // white noise [2][NB][HOP] (sized once)
     Buf x, h1, h2, o;
     Rng rng;
     bool first = true;
@@ -383,7 +384,7 @@ struct AmbStream {
     AmbStream(const ResVoc& m_, uint64_t seed) : m(m_), rng(seed * 7919 + 13) {
         if (!m.two) return;
         s.assign(2 * (m.n_oct + 1), 0.0f); A.assign(2 * m.NB, 0.0f); A_prev.assign(2 * m.NB, 0.0f);
-        z.assign(2 * m.NB * 4, 0.0f);
+        z.assign(2 * m.NB * 4, 0.0f); wn.assign(static_cast<size_t>(2) * m.NB * HOP, 0.0f);
         x = Buf(m.amb_in + 8); h1 = Buf(m.amb_C); h2 = Buf(m.amb_C); o = Buf(2 * m.NB);
     }
     void reset() { std::fill(s.begin(), s.end(), 0.0f); std::fill(z.begin(), z.end(), 0.0f); first = true; }
@@ -413,8 +414,8 @@ struct AmbStream {
         m.amb_m2.apply(h2.p, o.p);
         for (int i = 0; i < 2 * NB; ++i) { A_prev[i] = A[i]; A[i] = std::exp(o[i]); }
         if (first) { A_prev = A; first = false; }
-        float wn[2 * HOP];
-        rng.gaussians(wn, 2 * HOP);
+        wn.resize(static_cast<size_t>(2) * NB * HOP);           // independent noise per band (powers add)
+        rng.gaussians(wn.data(), static_cast<int>(wn.size()));
         for (int c = 0; c < 2; ++c) {
             float* y = audio + c * HOP;
             for (int t = 0; t < HOP; ++t) y[t] = 0.0f;
@@ -422,8 +423,9 @@ struct AmbStream {
                 const float* q = m.sos.p + bnd * 12;
                 float* zz = &z[(static_cast<size_t>(c) * NB + bnd) * 4];
                 const float a0 = A_prev[c * NB + bnd], da = (A[c * NB + bnd] - a0) / HOP;
+                const float* wb = wn.data() + (static_cast<size_t>(c) * NB + bnd) * HOP;
                 for (int t = 0; t < HOP; ++t) {
-                    float v = wn[c * HOP + t];
+                    float v = wb[t];
                     for (int sct = 0; sct < 2; ++sct) {                       // transposed direct form II
                         const float* k = q + 6 * sct;
                         float yv = k[0] * v + zz[2 * sct];

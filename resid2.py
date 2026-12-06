@@ -15,8 +15,10 @@ The residual (everything that is not a steady partial) is split by construction:
 
 The plugin's "Room & noise" control scales the ambient branch only.
 
-Band noise: white Gaussian noise through fixed Butterworth band-pass filters (band_filters()); the
-C++ engine runs the same filters on its own noise, so the statistics match training.
+Band noise: independent white Gaussian noise per band and channel through fixed Butterworth band-pass
+filters (band_filters()); the C++ engine runs the same filters on its own noise, so the statistics match
+training. (Until 2026-12-06 one noise was shared by all bands: neighbouring bands interfered at their edges,
+up to 18 dB dips, heard as stripes above 5 kHz.)
 """
 import math
 
@@ -50,8 +52,8 @@ def make_noise_bank(seconds=60.0, seed=0, path=None):
     out = np.zeros((2, N_BANDS, n), np.float16)
     sos = band_filters()
     for c in range(2):
-        w = rng.standard_normal(n).astype(np.float64)
-        for b in range(N_BANDS):
+        for b in range(N_BANDS):          # independent noise per band: powers add (shared noise interferes at band edges)
+            w = rng.standard_normal(n).astype(np.float64)
             out[c, b] = sosfilt(sos[b], w).astype(np.float16)
     if path:
         np.save(path, out)
