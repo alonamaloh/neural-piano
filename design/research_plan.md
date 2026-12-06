@@ -222,3 +222,14 @@ data/noise_bank.npy; old kept as noise_bank_shared_old.npy) and AmbStream (noise
 branch weights the ripple only drops 2.7 -> 2.3 dB (it learned levels compensating the dips): res2_06 retrains
 it. Cost: residual 148 -> 214 us per frame (Box-Muller per band): a fast vectorized generator is needed.
 Also a 16 kHz tone from the hammer-and-key branch (PQMF seam): check that --w-over removes it.
+
+2026-12-06 ~01:00, user: (a) Haydn real fundamentals look thicker, esp. at attacks: pitched noise around the
+partial the string settles into? Measured (analysis/partial_skirt.py, 150 isolated notes): skirt 30-100 cents
+from the partial vs the line: attack fundamental real +2.1 / ours +3.1 dB, partials 2-6 -5.7 / -6.8; later
+-8.7 / -9.7 and -18.7 / -21.1. Not missing on isolated notes, but a 60 ms window can't resolve 30 cents for low
+notes, so weak evidence there; the staccato amplitude modulation (real h1 fades 8.8 dB between hits, ours 1.9)
+also thickens lines. (b) User: impose fewer hand-made constraints. Inventory: smooth 4-semitone noise spectrum
+(no pitched noise), fixed-frequency partials (no glide / unison beating), tone network trained on frames, not
+on the audio it produces; room tail shape, fixed ambient bands, mech gate, no resonators in the mech branch.
+Proposal (after tonight's runs): end-to-end audio training of the tone network through the differentiable
+oscillators; learned small per-partial frequency motion + fine noise near partials.
