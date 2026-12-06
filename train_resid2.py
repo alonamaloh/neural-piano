@@ -10,6 +10,7 @@ gan48 losses and judges (from --init-judges, e.g. the teacher's checkpoint).
     python3 train_resid2.py --stage1 runs/s1_osc_04/ckpt_10000.pt --init runs/res2_01/ckpt.pt --init-judges runs/res48_02/ckpt_24000.pt --out runs/res2_02
 """
 import argparse
+import math
 import copy
 import shutil
 import csv
@@ -33,6 +34,19 @@ from resid2 import AmbientBranch, MechBranch, N_BANDS, make_noise_bank
 from stage1 import build_stage1
 from train_resid48 import ChainData, keynet_parts, render_osc, level_db, EVAL_FILES, EVAL_START, EVAL_SECONDS
 from room_render import partial_room, wet_power, render_wet
+
+
+def over_loss(y, x, n_fft=2048, hop=512, margin_db=3.0, f_split=2000.0):
+    """One-sided: how much the generated audio is LOUDER than the real one, per STFT bin, beyond margin_db
+    (log magnitude, nats). Bins above f_split count fully, those below at 0.3: aimed at excess hiss and
+    hammer/action noise, which the two-sided losses tolerate when the judges don't object."""
+    win = torch.hann_window(n_fft, device=y.device)
+    Y = torch.stft(y.flatten(0, 1).float(), n_fft, hop, window=win, return_complex=True).abs()
+    X = torch.stft(x.flatten(0, 1).float(), n_fft, hop, window=win, return_complex=True).abs()
+    d = torch.log(Y + 1e-5) - torch.log(X + 1e-5) - margin_db / 20 * math.log(10)
+    f = torch.arange(Y.shape[1], device=y.device) * SR / n_fft
+    w = torch.where(f >= f_split, 1.0, 0.3)[None, :, None]
+    return (torch.relu(d) * w).mean() / w.mean()
 
 
 def osc_audio(info, kc, n, seed, year):
@@ -156,6 +170,10 @@ def main():
     ap.add_argument("--Cf", type=int, default=96)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--val-every", type=int, default=1000)
+    ap.add_argument("--w-over", type=float, default=0.0, help="weight of the one-sided over-production penalty")
+    ap.add_argument("--extra-data", help="another dataset trained as one more year (e.g. data/smd48)")
+    ap.add_argument("--extra-label", default="3000")
+    ap.add_argument("--extra-weight", type=float, default=0.2)
     ap.add_argument("--freeze-mech", action="store_true", help="train the room (ambient) branch only")
     ap.add_argument("--init-ema", action="store_true", help="start from the --init checkpoint's averaged (EMA) weights")
     ap.add_argument("--keep-every", type=int, default=0, help="keep a copy of the checkpoint every N steps (pick by separation test)")
@@ -166,6 +184,10 @@ def main():
     ckpt_path = os.path.join(args.out, "ckpt.pt")
     distill = args.distill is not None
     train_set, val_set = ChainData(args.data, "train"), ChainData(args.data, "validation")
+    extra_set = None
+    if args.extra_data:                       # another dataset as one more "year" (e.g. SMD, label 3000)
+        stage1.add_year(args.extra_label)
+        extra_set = ChainData(args.extra_data, "train", label=args.extra_label)
     bank_lb = bank48().to(dev)
     pre = bank_lb.pre_roll
     n_burn, n_len, ctx = int(args.burn * SR), int(args.len * SR), int(args.ctx * SR)
@@ -233,14 +255,16 @@ def main():
         n = n_burn + n_len
         with ThreadPoolExecutor(8) as ex:
             while True:
-                pos = [train_set.audio.random_pos(rng, n) for _ in range(args.batch)]
-                pos = [(i, max(s, ctx + 1)) for i, s in pos]
+                dss = [extra_set if (extra_set is not None and rng.random() < args.extra_weight) else train_set
+                       for _ in range(args.batch)]
+                pos = [(ds,) + ds.audio.random_pos(rng, n) for ds in dss]
+                pos = [(ds, i, max(s, ctx + 1)) for ds, i, s in pos]
                 if distill:     # MIDI only
-                    items = [(None, __import__("midi_features").clip_events(train_set.perf(i), (s - ctx) / SR, (s + n + HOP) / SR),
-                              stage1.YEARS.index(train_set.year[i])) for i, s in pos]
+                    items = [(None, __import__("midi_features").clip_events(ds.perf(i), (s - ctx) / SR, (s + n + HOP) / SR),
+                              stage1.YEARS.index(ds.year[i])) for ds, i, s in pos]
                     a = None
                 else:
-                    items = list(ex.map(lambda p: train_set.item(p[0], p[1], n, pre, ctx), pos))
+                    items = list(ex.map(lambda p: p[0].item(p[1], p[2], n, pre, ctx), pos))
                     a = torch.from_numpy(np.stack([x[0] for x in items])).pin_memory()
                 ev = {k: torch.from_numpy(v) for k, v in collate_events([x[1] for x in items]).items()}
                 bq.put((a, ev, torch.tensor([x[2] for x in items])))
@@ -282,6 +306,10 @@ def main():
                 ro, fo = D(xd), D(yd)
                 adv, fm = g_adv_loss(fo), fm_loss(ro, fo)
             loss = 45 * (L["l1"] + L["sc"]) + 20 * L["bank"] + 10 * L["band"] + 10 * L["low"] + adv + 2 * fm
+            if args.w_over:
+                lo = over_loss(y, x)
+                loss = loss + args.w_over * lo
+                st["over_db"] = lo.item() * 20 / 2.302585
             st |= dict(d=ld.item(), adv=adv.item(), fm=fm.item(), l1=L["l1"].item(), bank_db=L["bank"].item() * 10 / 2.302585)
         opt.zero_grad(set_to_none=True)
         loss.backward()

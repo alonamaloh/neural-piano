@@ -41,11 +41,11 @@ EVAL_FILES, EVAL_START, EVAL_SECONDS = [0, 20, 60, 100], 30, 3
 class ChainData:
     """Audio (48 kHz stereo, memory-mapped) + MIDI of one split."""
 
-    def __init__(self, root, split):
+    def __init__(self, root, split, label=None):
         self.audio = Corpus48(root, split)
         self.root = root
         self._perf = {}
-        self.year = [YEAR_OF[r["id"]] for r in self.audio.rows]
+        self.year = [label] * len(self.audio.rows) if label else [YEAR_OF[r["id"]] for r in self.audio.rows]
 
     def perf(self, i):
         if i not in self._perf:

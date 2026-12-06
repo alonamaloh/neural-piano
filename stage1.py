@@ -186,7 +186,15 @@ def window_energy(x, win):
     return torch.logsumexp(e[:, :T].unflatten(1, (-1, win)), 2) / 3.0
 
 
-def spec_loss(net, batch, n_burn, dev, w_energy=0.0, parts=False, w_energy_win=0.0, energy_win=20):
+def peak_loss(p, t):
+    """|error| weighted toward what is loud in the target: weight = target amplitude relative to the loudest
+    bin of the clip and channel (e^{1.5 (t - max)}; 20 dB down -> 0.1). Puts the effort on audible partials
+    (bass fundamentals included) and on loud passages (dynamics) instead of on the typical level of every bin."""
+    w = torch.exp(1.5 * (t - t.amax(dim=(1, 3), keepdim=True))).detach()
+    return (w * (p - t).abs()).sum() / w.sum()
+
+
+def spec_loss(net, batch, n_burn, dev, w_energy=0.0, parts=False, w_energy_win=0.0, energy_win=20, w_peak=0.0):
     """Mean |error| in normalized units over the frames after n_burn, plus
     w_energy * mean |error| of the octave-band energies. Per-bin L1 aims at the
     typical level of each bin; loudness is set by the peaks, so the band
@@ -202,9 +210,21 @@ def spec_loss(net, batch, n_burn, dev, w_energy=0.0, parts=False, w_energy_win=0
     if parts:
         return l_bin, l_energy
     loss = l_bin + w_energy * l_energy
+    if w_peak:
+        loss = loss + w_peak * peak_loss(p.float(), t.float())
     if w_energy_win:          # energy over windows: credit for the right burst energy even if a frame off
         loss = loss + w_energy_win * (window_energy(p, energy_win) - window_energy(t, energy_win)).abs().mean()
     return loss
+
+
+def _pt(net, batch, n_burn, dev):
+    """Prediction and target after the burn-in (for validation metrics)."""
+    target = batch["spec"].to(dev, non_blocking=True)
+    feats = frame_features(batch["ev"], target.shape[1], dev)
+    year = batch["year"].to(dev) if net.years else None
+    with torch.autocast("cuda", dtype=torch.bfloat16):
+        pred, _ = net(feats, None, year)
+    return pred[:, n_burn:].float(), target[:, n_burn:].float()
 
 
 # ----------------------------------------------------------------------------
@@ -402,7 +422,7 @@ def train(args):
         batch = bq.get()
         for g in opt.param_groups:
             g["lr"] = lr_at(step)
-        loss = spec_loss(net, batch, n_burn, dev, w_energy=args.w_energy, w_energy_win=args.w_energy_win,
+        loss = spec_loss(net, batch, n_burn, dev, w_energy=args.w_energy, w_energy_win=args.w_energy_win, w_peak=args.w_peak,
                          energy_win=args.energy_win)
         opt.zero_grad(set_to_none=True)
         loss.backward()
@@ -421,9 +441,10 @@ def train(args):
         if step % args.val_every == 0 or step == args.steps:
             with torch.no_grad():
                 vp = [spec_loss(ema, b, n_burn, dev, parts=True) for b in val]
+                vpk = np.mean([peak_loss(*_pt(ema, b, n_burn, dev)).item() for b in val]) * DB_PER_UNIT
                 v = np.mean([a.item() for a, _ in vp]) * DB_PER_UNIT
                 ve = np.mean([e.item() for _, e in vp]) * DB_PER_UNIT
-            line = f"step {step:7d}  VALIDATION spectrogram err {v:.3f} dB, band energy err {ve:.2f} dB"
+            line = f"step {step:7d}  VALIDATION spectrogram err {v:.3f} dB, band energy err {ve:.2f} dB, loud-part err {vpk:.2f} dB"
             if val_x:
                 with torch.no_grad():
                     vx = np.mean([spec_loss(ema, b, n_burn, dev).item() for b in val_x]) * DB_PER_UNIT
@@ -471,6 +492,7 @@ def main():
     t.add_argument("--steps", type=int, default=100_000)
     t.add_argument("--batch", type=int, default=32)
     t.add_argument("--len", type=float, default=8.0, help="seconds per clip")
+    t.add_argument("--w-peak", type=float, default=0.0, help="weight of the loudness-weighted error (peak_loss)")
     t.add_argument("--extra-data", help="another dataset (same layout, e.g. data/smd48) trained as one more year")
     t.add_argument("--extra-label", default="3000", help="its year label (3000 = SMD)")
     t.add_argument("--extra-weight", type=float, default=0.2, help="share of training clips drawn from it")

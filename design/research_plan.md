@@ -198,3 +198,13 @@ plugin 0.658 / 4.21 vs v0.2 0.662 / 4.18; attack noise relative to tone not bett
 lowered the middle partials ~1 dB). Lesson: post-hoc 1-3 dB trims don't address "thin bass / less alive / too
 much action". Candidates: a partial-level + dynamics loss in the tone training; training the hammer-and-key
 branch to keep its noise in proportion to the tone. SMD tone training finished: SMD 3.097 dB, MAESTRO 3.176.
+
+2026-12-05 night: "train it all" (user). Log-frequency spectrograms (analysis/cq_spectrogram.py, fixed 85 ms
+bandwidth, one row per pixel) of real vs v0.2: bass fundamentals ring far too short (Chopin 70 Hz: ~0.5 s vs
+1.5-2 s real); ours louder above ~4 kHz throughout (hiss, hammer); onset streaks stronger. Gap-fill measure
+(analysis/gap_fill.py, 8 clips): plugin - real in the gaps between partials -3.9/-3.7/-3.8/-5.0 dB (62 Hz-1 kHz),
+at the partials -3.6/-3.1/-2.3/-2.5: the fill is short by about as much as the partials, so it is mainly the
+level/dynamics shortfall, not a separate missing component (room branch is -78..-100 dB there).
+Plan: (1) tone: runs/s1_osc_07, loudness-weighted loss (stage1.py --w-peak 1.0) from s1_osc_06, MAESTRO+SMD;
+(2) noise network: retrain the hammer-and-key branch with a one-sided penalty on producing more than the real
+recording (above ~2 kHz especially) + keep its separation, with SMD; (3) tests + listening page.
