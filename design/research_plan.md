@@ -304,3 +304,8 @@ Reverb 70% -> 100%. Per-year hall level correction (2013, 2015 too reverberant) 
 - level -1.0 dB, loudness slope -0.21 (dynamics unchanged).
 Proposed next run (joint_02): attack-weighted loss (first 30 ms after onsets, short windows), weaker over-production
 penalty; engine gate for Room & noise; per-year hall correction (2013, 2015).
+2026-12-06 ~16:40: "Room & noise" made reliable by construction (engine, no training): below 100% the hammer-and-key branch
+is also gated by the MIDI envelope (full level for 60 ms after key strikes, key RELEASES and pedal changes, then a 60 ms
+fade; was 30 ms / 40 ms and no releases), while the room branch is scaled as before. Separation test on joint_01 step 6000:
+attacks -0.2 dB, background -54.8 -> silent at 0% => PASS (it failed by training in every checkpoint).
+Running: runs/joint_02 (attack loss --w-att 20, weaker over-production penalty), from joint_01 step 6000.

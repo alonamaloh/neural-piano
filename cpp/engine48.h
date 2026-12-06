@@ -779,7 +779,7 @@ struct Engine {
     // pedal change, where it stays at full level for HOLD frames and fades over ~40 ms (hammer, key, pedal noise)
     float room = 1.0f;
     int room_mode = 1;                  // 1: scale the residual's steady noise floor (default); 0: gate between attacks
-    static constexpr int HOLD = 15;     // 30 ms
+    static constexpr int HOLD = 30;     // 60 ms (attack noise lasts ~80 ms: thud strongest at 10-30 ms, still clear at 30-80 ms)
     float env = 0.0f; int hold = 0;
 
     Engine(const void* ko_data, size_t ko_n, const void* res_data, size_t res_n, uint64_t seed = 0)
@@ -832,11 +832,12 @@ struct Engine {
         while (qh != qt && static_cast<float>(q[qh].t) <= static_cast<float>(t)) {
             const Event& e = q[qh];
             if ((e.kind == EVT_ON && e.value > 0.0f) ||
-                (e.kind == EVT_PEDAL && e.idx >= 0 && e.idx < 3 && std::fabs(e.value - midi.ped[e.idx]) > 0.2f)) hold = HOLD;
+                (e.kind == EVT_PEDAL && e.idx >= 0 && e.idx < 3 && std::fabs(e.value - midi.ped[e.idx]) > 0.2f) ||
+                e.kind == EVT_OFF) hold = HOLD;                        // key releases: the damper noise
             midi.apply(e); qh = (qh + 1) % QCAP;
         }
         const float env_prev = env;
-        if (hold > 0) { env = 1.0f; --hold; } else env *= 0.9512294f;          // e^{-2 ms / 40 ms}
+        if (hold > 0) { env = 1.0f; --hold; } else env *= 0.9672161f;          // e^{-2 ms / 60 ms}
         std::chrono::steady_clock::time_point a, b, c, d;
         if (timing) a = std::chrono::steady_clock::now();
         midi.features(t, f.p);
@@ -883,7 +884,10 @@ struct Engine {
             t_osc += std::chrono::duration<double>(d - c).count();
         }
         const int n = D + HOP;
-        if (room < 1.0f && room_mode == 0 && !rv.two)
+        // "Room & noise" below 100%: the hammer-and-key branch (two-branch models) is gated by the MIDI envelope too,
+        // so everything steady is scaled whichever branch makes it, while key strikes, releases and pedal changes keep
+        // their noise (HOLD frames at full level, then a ~40 ms fade)
+        if (room < 1.0f && (room_mode == 0 || rv.two))
             for (int i = 0; i < HOP; ++i) {
                 const float en = env_prev + (env - env_prev) * (i + 1) / HOP;
                 const float gr = room + (1.0f - room) * en;
