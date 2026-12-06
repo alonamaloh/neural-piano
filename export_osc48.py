@@ -67,6 +67,8 @@ def export_ko(ck, path, year):
         kp = kspec[:, il] * (1 - w) + kspec[:, (il + 1).clamp(max=nb - 1)] * w   # [J, 88, P]
     sp = np.load(os.path.join(ROOT, "data/tuning/stereo_phase.npz"))
     dph = np.stack([sp["phase"][[str(y) for y in sp["years"]].index(str(y))][:, :P] for y in net.years])   # [ny, 88, P]
+    if ck.get("average_years"):        # "generic piano": every year's stereo phase = the circular mean over the years
+        dph[:] = np.angle(np.exp(1j * dph).mean(0))[None]
     with open(path, "wb") as f:
         f.write(b"KOS2")
         f.write(struct.pack("<i", ny)); f.write(struct.pack(f"<{ny}i", *[int(y) for y in net.years]))

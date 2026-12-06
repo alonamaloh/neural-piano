@@ -405,6 +405,7 @@ struct AmbStream {
     const ResVoc& m;
     std::vector<float> s, A, A_prev, z;          // smoothed loudness; amplitudes; filter states [2][NB][2][2]
     std::vector<float> wn;                       // white noise [2][NB][HOP] (sized once)
+    bool shared_noise = false;                   // legacy: all bands of a channel filter the same noise
     Buf x, h1, h2, o;
     FastNoise rng;
     bool first = true;
@@ -444,6 +445,10 @@ struct AmbStream {
         if (first) { A_prev = A; first = false; }
         wn.resize(static_cast<size_t>(2) * NB * HOP);           // independent noise per band (powers add)
         rng.fill(wn.data(), static_cast<int>(wn.size()));
+        if (shared_noise)                                        // legacy (models trained before 2026-12-06): one noise per channel
+            for (int c = 0; c < 2; ++c)
+                for (int bnd = 1; bnd < NB; ++bnd)
+                    std::memcpy(wn.data() + (static_cast<size_t>(c) * NB + bnd) * HOP, wn.data() + static_cast<size_t>(c) * NB * HOP, 4 * HOP);
         for (int c = 0; c < 2; ++c) {
             float* y = audio + c * HOP;
             for (int t = 0; t < HOP; ++t) y[t] = 0.0f;
