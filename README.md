@@ -57,6 +57,7 @@ Load "Neural Piano" as an instrument on a track and play, or drop one of the MID
 | **Recording** | which MAESTRO year (2004–2018) to imitate: the piano, the hall and the microphones changed from year to year |
 | **Volume** | output level |
 | **Room & noise** | 100%: the steady background of the recordings (hiss, air). 0%: removed. The piano and its key noise stay. |
+| **Reverb** | the hall's echo: 0% is a dry piano (for your own reverb), 70% (default) sounds closest to the recordings, 100% is the full learned hall, up to 150% |
 
 The plugin runs at 48 kHz inside and converts to your session's rate. It reports about 1 ms of
 latency, which your DAW compensates for.

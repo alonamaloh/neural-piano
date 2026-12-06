@@ -1,3 +1,7 @@
+**New in v0.2:** a **Reverb** control. The piano is now made dry, with the hall's echo as a separate,
+learned part: 0% for a dry piano to use with your own reverb, 70% (default) closest to the original
+recordings. The steady background ("Room & noise" at 100%) is now calibrated against the real recordings.
+
 Download the zip for your computer, unzip it and follow its `INSTALL.txt`:
 
 | file | for |

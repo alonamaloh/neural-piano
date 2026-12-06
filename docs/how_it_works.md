@@ -422,13 +422,14 @@ Apple M2, the plugin uses a little over half of one core. The main techniques:
 
 ## 12. Limitations and work in progress
 
-- **Background level.** At "Room & noise" 100%, the background between notes is 2–5 dB quieter
-  than in the real recordings, and the hammer clicks above 5 kHz are somewhat weaker. A
-  per-band calibration of the room branch is planned.
-- **Reverberation control.** The reverb of the halls is currently part of what the networks
-  learned, and can't be turned down. A version where the tone network produces a *dry* sound
-  plus a learned hall tail per year is being trained. That would allow a "Reverb" control (0% for
-  your own reverb).
+- **Background level.** Since v0.2 the room branch is calibrated per band against the recordings'
+  room tone (within about 0.5–2.5 dB). Rumble below 40 Hz is still missing, and the hammer clicks
+  above 5 kHz are somewhat weaker than in the recordings.
+- **Reverberation.** Since v0.2 the tone network produces a *dry* piano, and the hall's echo is a
+  learned tail per recording year: one extra oscillator per partial, at the same frequency, whose
+  level follows the hall's decay at that frequency (1.5–1.8 s in the middle range, longer in the bass).
+  The "Reverb" control scales it. Played this way, the tail matches the recordings slightly less well
+  than the old hall-baked tone (match 0.662 at 70% against 0.667), so the default is 70%.
 - **A second, closer-miked piano.** The Saarland Music Data (SMD, about 5 hours, recorded on a
   Disklavier in a studio) is being prepared as an additional "Recording" choice.
 - **Not modeled:** "phantom" partials (extra tones at the sums of partial frequencies, from the
