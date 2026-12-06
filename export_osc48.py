@@ -174,6 +174,9 @@ def export_res2(ck, path):
         write_tensor(f, sa["mlp.1.weight"]); write_tensor(f, sa["mlp.1.bias"])
         write_tensor(f, sa["mlp.3.weight"]); write_tensor(f, sa["mlp.3.bias"])
         write_tensor(f, torch.tensor(sos.reshape(-1), dtype=torch.float32))
+        if "mech_comp" in ck:                     # optional: hammer-and-key branch turned down for loud input
+            c = ck["mech_comp"]
+            f.write(b"MCMP"); f.write(struct.pack("<3f", c["e0"], c["e1"], c["db"]))
 
 
 def oscillators_ref(qc, freqs, dph, sr=48000, hop=96):

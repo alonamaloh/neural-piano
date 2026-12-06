@@ -326,6 +326,9 @@ struct ResVoc {
     // RES2: this is the mechanical branch (gated) and an ambient branch follows
     bool two = false;
     float gate_a = 1.0f, gate_b = 0.0f;
+    // optional (MCMP section): the hammer-and-key branch turned down for loud input, by up to comp_db,
+    // ramping in linearly between input energies comp_e0 and comp_e1 (normalized log units)
+    float comp_e0 = 0.0f, comp_e1 = 1.0f, comp_db = 0.0f;
     int amb_in = 0, amb_C = 0, NB = 0, n_oct = 9;
     float amb_smooth = 0.0f;
     Linear amb_inp, amb_m1, amb_m2;
@@ -359,6 +362,12 @@ struct ResVoc {
             amb_smooth = r.get<float>();
             amb_inp.load(r, amb_C, amb_in); amb_m1.load(r, amb_C, amb_C); amb_m2.load(r, 2 * NB, amb_C);
             sos = to_buf(r.tensor(static_cast<size_t>(NB) * 12));
+            if (r.pos + 4 <= r.size) {
+                char m2[4];
+                r.read(m2, 1, 4);
+                if (std::memcmp(m2, "MCMP", 4) != 0) throw std::runtime_error("unknown section in residual file");
+                comp_e0 = r.get<float>(); comp_e1 = r.get<float>(); comp_db = r.get<float>();
+            }
         }
     }
 };
@@ -727,7 +736,11 @@ struct Engine {
             double sum = 0.0;
             for (int i = 0; i < n2; ++i) sum += std::exp(3.0f * ks.mech_x[i] - mx);
             const float en = (mx + static_cast<float>(std::log(sum))) / 3.0f;
-            const float g = 1.0f / (1.0f + std::exp(-rv.gate_a * (en - rv.gate_b)));
+            float g = 1.0f / (1.0f + std::exp(-rv.gate_a * (en - rv.gate_b)));
+            if (rv.comp_db != 0.0f) {                         // louder input: hammer-and-key branch turned down
+                const float u = std::min(1.0f, std::max(0.0f, (en - rv.comp_e0) / (rv.comp_e1 - rv.comp_e0)));
+                g *= std::pow(10.0f, -rv.comp_db * u / 20.0f);
+            }
             rs.frame(ks.mech_x.p, nullptr, res.p, gate, g);
             gate = g;
             as.frame(ks.floor_x.p, ks.xo.p, ko.nb, amb.p);

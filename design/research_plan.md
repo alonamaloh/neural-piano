@@ -178,3 +178,23 @@ recalibrate, separation test, compare with v0.1, and listening samples for the u
 learned ones (year_in, eq, pan_year) start at the average year; tuning (cents_year), inharmonicity scale
 (B_year, x1.10) and room start from SMD's own measurements (data/tuning/smd_tables.npz). stereo_phase.npz
 gained a 3000 row (old file kept as stereo_phase_maestro_only.npz). Validation adds an SMD spectrogram error.
+
+2026-12-05, listening feedback on v0.2 (user's wife, an accomplished musician): Scriabin best; Chopin "a recording
+on a bad piano"; Haydn bad, too much action noise; the soft Scriabin melody has too much hammer noise; all lack
+bass / fundamental. Measurements:
+- Excerpts' octave levels vs real: Haydn 5-8 dB too quiet in every band (also v0.1), Chopin 3-5, Scriabin ~0.
+- Level by year (analysis/level_by_year.py, 80 clips): render - real -1.2 dB median (years +0.1..-2.4); louder
+  clips fall further behind (slope -0.17 dB per dB): reduced dynamics. The Haydn passage is an outlier.
+- Isolated notes (analysis/note_compare.py, 308 notes): partial balance right in the middle; LOWEST OCTAVE
+  fundamental -3.4 dB (h3/h4 +2.5), TREBLE C5-B5 upper partials +1..+4.6 dB (too bright); attack noise
+  between partials right for vel < 60 (+1.2/-0.1 dB) but +3.0/+3.6 dB too loud for vel 60-80 / 80+.
+- v0.1 vs v0.2 hammer noise per note: same within ~1 dB (the freeze did not cause it).
+Fix plan (to agree with the user): (1) per-register partial-balance calibration folded into the exported
+gain tables (CPU, like the room calibration); (2) level-dependent gain on the hammer-and-key branch
+(CPU); (3) longer term, a partial-level loss in the tone training and a fix for the reduced dynamics (GPU).
+2026-12-05 late: v0.2.1 candidate (partial-balance calibration analysis/calibrate_partials.py + MCMP hammer
+turn-down -3.5 dB above input energy 2.55-2.95) DROPPED: the user heard no improvement; measurements agree (full
+plugin 0.658 / 4.21 vs v0.2 0.662 / 4.18; attack noise relative to tone not better, since the calibration
+lowered the middle partials ~1 dB). Lesson: post-hoc 1-3 dB trims don't address "thin bass / less alive / too
+much action". Candidates: a partial-level + dynamics loss in the tone training; training the hammer-and-key
+branch to keep its noise in proportion to the tone. SMD tone training finished: SMD 3.097 dB, MAESTRO 3.176.
