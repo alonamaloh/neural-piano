@@ -272,3 +272,13 @@ res2_06 step 1500 cal, 6000 steps, copies every 1000 (s1.pt = the tone network i
 - Level -1.0 dB, loudness slope -0.21 (dynamics unchanged).
 Next: joint training with the noise network unfrozen + a penalty on the hammer branch's output between notes
 (separation), and something against the bright treble; listening page samples/e2e_listen.
+
+2026-12-06 ~10:40: user on the Haydn "it is very clear that the real recording has a lot more reverb". Measured
+(analysis/hall_level.py, 165 release moments, 104 pieces, Reverb 100%): our partials' hall tail after a release is only
+0..3 dB below the real hall (2004: -1.6/-1.6/-3.3/-1.5/-2.9/0.0 dB by octave 125 Hz-8 kHz; all years -1.7/-0.1/-1.2/
+-0.3/-1.6/-0.8). The missing part was the hall tail of the NOISE (thud, action), modelled in training but never
+rendered in the plugin. Added: KeyOsc ROMB section (per-bin room a, g per year; band calibration from
+analysis/noise_tail_norm.py), TailNoise in the engine (per-bin recursion on the mech power, 24 independent band noises,
+scaled by Reverb). About -19 dB below the whole output in a normal passage; 5.2x -> 4.9x real time.
+User: "Ah, this is much better!" DECISION: keep it. Next: the same noise tail in the training code (osc_audio), then
+the joint tone + noise training with the separation penalty; default Reverb to be set from the hall comparison.
