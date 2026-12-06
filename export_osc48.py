@@ -105,6 +105,14 @@ def export_ko(ck, path, year):
                     ra.append(pa[0]); rg.append(pg[0])
             f.write(b"ROOM")
             write_tensor(f, torch.stack(ra).contiguous()); write_tensor(f, torch.stack(rg).contiguous())   # [ny, nc, 88, P]
+            # the hall tail of the NOISE (thud, action noise): per bank bin a, g [ny, nc, nb], and the band-noise calibration
+            nt = np.load(os.path.join(ROOT, "data/tuning/noise_tail_norm.npz"))
+            with torch.no_grad():
+                ab, gb = zip(*[net.room_params(torch.tensor([y]), 1, "cpu") for y in range(ny)])
+            f.write(b"ROMB")
+            write_tensor(f, torch.cat(ab).contiguous()); write_tensor(f, torch.cat(gb).contiguous())                  # [ny, nc, nb]
+            write_tensor(f, torch.tensor(nt["band_of_bin"], dtype=torch.float32))                                     # [nb]
+            write_tensor(f, torch.tensor(nt["c_band"], dtype=torch.float32))                                          # [NB]
     return net, yi
 
 

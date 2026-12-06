@@ -39,6 +39,10 @@ struct KeyOsc {
     // optional (ROOM section): the learned hall tail per partial, a = decay per frame, g = feed, [nc][88 * P]
     bool has_room = false;
     Buf all_room_a, all_room_g, room_a, room_g;
+    // optional (ROMB section): the hall tail of the noise, per bank bin [nc][nb], and its band-noise calibration
+    bool has_noise_tail = false;
+    Buf all_rb_a, all_rb_g, rb_a, rb_g;
+    std::vector<int> band_of_bin; std::vector<float> c_band;
 
     explicit KeyOsc(const std::string& path) { Reader r(path); load(r); }
     KeyOsc(const void* data, size_t n) { Reader r(data, n); load(r); }
@@ -55,6 +59,10 @@ struct KeyOsc {
         if (has_room) {
             std::memcpy(room_a.p, all_room_a.p + static_cast<size_t>(y) * nc * KP, 4 * nc * KP);
             std::memcpy(room_g.p, all_room_g.p + static_cast<size_t>(y) * nc * KP, 4 * nc * KP);
+        }
+        if (has_noise_tail) {
+            std::memcpy(rb_a.p, all_rb_a.p + static_cast<size_t>(y) * nc * nb, 4 * nc * nb);
+            std::memcpy(rb_g.p, all_rb_g.p + static_cast<size_t>(y) * nc * nb, 4 * nc * nb);
         }
     }
 
@@ -103,6 +111,17 @@ struct KeyOsc {
             if (std::memcmp(m2, "ROOM", 4) != 0) throw std::runtime_error("unknown section in KeyNetOsc file");
             all_room_a = to_buf(r.tensor(n_years * nc * KP)); all_room_g = to_buf(r.tensor(n_years * nc * KP));
             room_a = Buf(nc * KP); room_g = Buf(nc * KP); has_room = true;
+            if (r.pos + 4 <= r.size) {
+                char m3[4];
+                r.read(m3, 1, 4);
+                if (std::memcmp(m3, "ROMB", 4) != 0) throw std::runtime_error("unknown section in KeyNetOsc file");
+                all_rb_a = to_buf(r.tensor(static_cast<size_t>(n_years) * nc * nb)); all_rb_g = to_buf(r.tensor(static_cast<size_t>(n_years) * nc * nb));
+                const std::vector<float> bb = r.tensor(nb);
+                band_of_bin.resize(nb);
+                for (int b = 0; b < nb; ++b) band_of_bin[b] = static_cast<int>(bb[b]);
+                c_band = r.tensor(0);
+                rb_a = Buf(static_cast<size_t>(nc) * nb); rb_g = Buf(static_cast<size_t>(nc) * nb); has_noise_tail = true;
+            }
         }
         set_year(0);
         qblocks.resize(nb_blk);
@@ -401,6 +420,64 @@ struct FastNoise {
     }
 };
 
+// The hall tail of the noise (thud, action noise): per bank bin and channel X(t) = a X(t-1) + g P(t) on the
+// noise power P (the tone network's mech frames), tail(t) = a X(t-1); summed per room band and played as
+// independent band noise (the room branch's filters) at amplitude sqrt(c_band * e^-16 * band power) x Reverb.
+struct TailNoise {
+    int nc = 2, nb = 0, NB = 0;
+    FastNoise rng;
+    std::vector<float> X, S, A, A_prev, z, wn;
+    bool first = true;
+    static constexpr int HOP = 96;
+    TailNoise(const KeyOsc& m, const ResVoc& rv, uint64_t seed) : rng(seed * 104729 + 7) {
+        if (!m.has_noise_tail || !rv.two) return;
+        nc = m.nc; nb = m.nb; NB = rv.NB;
+        X.assign(static_cast<size_t>(nc) * nb, 0.0f); S.assign(static_cast<size_t>(nc) * NB, 0.0f);
+        A.assign(static_cast<size_t>(nc) * NB, 0.0f); A_prev = A;
+        z.assign(static_cast<size_t>(nc) * NB * 4, 0.0f); wn.assign(static_cast<size_t>(nc) * NB * HOP, 0.0f);
+    }
+    void reset() { std::fill(X.begin(), X.end(), 0.0f); std::fill(z.begin(), z.end(), 0.0f); std::fill(A.begin(), A.end(), 0.0f); first = true; }
+    // mech_x: [nc][nb] normalized log noise frames; out [2][HOP] is ADDED to
+    void frame(const KeyOsc& m, const ResVoc& rv, const float* mech_x, float gain, float* out) {
+        if (NB == 0) return;
+        std::fill(S.begin(), S.end(), 0.0f);
+        for (int c = 0; c < nc; ++c)
+            for (int b = 0; b < nb; ++b) {
+                const size_t i = static_cast<size_t>(c) * nb + b;
+                const float ax = m.rb_a[i] * X[i];
+                S[static_cast<size_t>(c) * NB + m.band_of_bin[b]] += ax;
+                X[i] = ax + m.rb_g[i] * std::exp(3.0f * std::min(mech_x[i], 8.0f));
+            }
+        A_prev = A;
+        for (int c = 0; c < nc; ++c)
+            for (int k = 0; k < NB; ++k)
+                A[c * NB + k] = gain * std::sqrt(m.c_band[k] * 1.1253517e-07f * S[c * NB + k]);
+        if (first) { A_prev = A; first = false; }
+        rng.fill(wn.data(), static_cast<int>(wn.size()));
+        for (int c = 0; c < std::min(nc, 2); ++c) {
+            float* y = out + c * HOP;
+            for (int k = 0; k < NB; ++k) {
+                const float a0 = A_prev[c * NB + k], da = (A[c * NB + k] - a0) / HOP;
+                if (a0 == 0.0f && da == 0.0f) continue;
+                const float* q = rv.sos.p + k * 12;
+                float* zz = &z[(static_cast<size_t>(c) * NB + k) * 4];
+                const float* wb = wn.data() + (static_cast<size_t>(c) * NB + k) * HOP;
+                for (int t = 0; t < HOP; ++t) {
+                    float v = wb[t];
+                    for (int sct = 0; sct < 2; ++sct) {
+                        const float* kk = q + 6 * sct;
+                        float yv = kk[0] * v + zz[2 * sct];
+                        zz[2 * sct] = kk[1] * v - kk[4] * yv + zz[2 * sct + 1];
+                        zz[2 * sct + 1] = kk[2] * v - kk[5] * yv;
+                        v = yv;
+                    }
+                    y[t] += (a0 + da * (t + 1)) * v;
+                }
+            }
+        }
+    }
+};
+
 struct AmbStream {
     const ResVoc& m;
     std::vector<float> s, A, A_prev, z;          // smoothed loudness; amplitudes; filter states [2][NB][2][2]
@@ -683,9 +760,11 @@ struct Engine {
     ResStream rs;
     AmbStream as;
     OscBank ob, wb;                     // dry partials; hall tail (wet) partials, if the model has a ROOM section
+    TailNoise tn;                       // hall tail of the noise (ROMB section)
     MidiState midi;
     Buf wx, wq, wosc;                   // tail state X and tail power per partial [nc][88 * P]; wet audio
     float reverb = 1.0f;                // "Reverb" (0..1.5): amplitude of the hall tail
+    bool noise_tail = true;             // testing: the hall tail of the noise on/off
     Buf f, res, osc;
     std::vector<Event> q;               // ring buffer of pending events (times in engine seconds)
     size_t qh = 0, qt = 0;
@@ -704,10 +783,10 @@ struct Engine {
     float env = 0.0f; int hold = 0;
 
     Engine(const void* ko_data, size_t ko_n, const void* res_data, size_t res_n, uint64_t seed = 0)
-        : ko(ko_data, ko_n), rv(res_data, res_n), ks(ko), rs(rv, seed), as(rv, seed), ob(ko, HOP), wb(ko, HOP, true), f(MidiState::N_FEATURES + 8),
+        : ko(ko_data, ko_n), rv(res_data, res_n), ks(ko), rs(rv, seed), as(rv, seed), ob(ko, HOP), wb(ko, HOP, true), tn(ko, rv, seed), f(MidiState::N_FEATURES + 8),
           res(2 * HOP), osc(2 * HOP), q(QCAP) { init(); }
     Engine(const std::string& ko_path, const std::string& res_path, uint64_t seed = 0)
-        : ko(ko_path), rv(res_path), ks(ko), rs(rv, seed), as(rv, seed), ob(ko, HOP), wb(ko, HOP, true), f(MidiState::N_FEATURES + 8),
+        : ko(ko_path), rv(res_path), ks(ko), rs(rv, seed), as(rv, seed), ob(ko, HOP), wb(ko, HOP, true), tn(ko, rv, seed), f(MidiState::N_FEATURES + 8),
           res(2 * HOP), osc(2 * HOP), q(QCAP) { init(); }
     void init() {
         D = (rv.L - 1) / 2;
@@ -738,7 +817,7 @@ struct Engine {
     void all_notes_off(double t) { for (int k = 0; k < 88; ++k) note_off(t, k); for (int p = 0; p < 3; ++p) pedal(t, p, 0.0f); }
 
     void reset() {
-        ks.reset(); rs.reset(); as.reset(); ob.reset(); wb.reset(); midi = MidiState(); gate = 0.0f;
+        ks.reset(); rs.reset(); as.reset(); ob.reset(); wb.reset(); tn.reset(); midi = MidiState(); gate = 0.0f;
         std::fill(wx.p, wx.p + wx.n, 0.0f);
         std::fill(ambd.begin(), ambd.end(), 0.0f);
         std::fill(dL.begin(), dL.end(), 0.0f); std::fill(dR.begin(), dR.end(), 0.0f);
@@ -795,6 +874,7 @@ struct Engine {
             }
             wb.frame(wq.p, wosc.p);
             for (int i = 0; i < 2 * HOP; ++i) osc[i] += wosc[i];
+            if (noise_tail) tn.frame(ko, rv, ks.mech_x.p, reverb, osc.p);
         }
         if (timing) {
             d = std::chrono::steady_clock::now();
