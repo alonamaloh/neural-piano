@@ -153,3 +153,11 @@ C4 +5.3/+15.6/+24.3 dB at 1.3/1.6/2.0 s (Python model +5.1/+15.9/+24.8); C2 +3.0
 Cost (x86): oscillators 46 -> 120 us per frame with Reverb on; engine 6.0x -> 5.1x real time.
 Before a release: the noise network must be re-tuned on the dry oscillators + tail (GPU, ~1 h), and the
 plugin gets a "Reverb" parameter (0-150%). Old model files (no ROOM section) load and run as before (CHECK OK).
+
+2026-12-05 evening: retune of the noise network on the dry oscillators + hall tail.
+runs/res2_03 (both branches trained, from the calibrated step-4000 model): after 500 steps the
+separation was gone again (background -53.0 -> -53.6 dB with Room & noise 0%, i.e. the hammer-and-key
+branch took over the steady background), and quality did not improve (corr 0.662). Stopped; kept as
+runs/res2_03_failed. DECISION: retune the room branch only (--freeze-mech, start from averaged weights):
+runs/res2_04. The hammer-and-key sounds don't depend on the hall tail, and a frozen branch can't steal the
+background. The SMD spectrograms were computed on the GPU (under 5 minutes).

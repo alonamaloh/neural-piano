@@ -156,6 +156,8 @@ def main():
     ap.add_argument("--Cf", type=int, default=96)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--val-every", type=int, default=1000)
+    ap.add_argument("--freeze-mech", action="store_true", help="train the room (ambient) branch only")
+    ap.add_argument("--init-ema", action="store_true", help="start from the --init checkpoint's averaged (EMA) weights")
     ap.add_argument("--keep-every", type=int, default=0, help="keep a copy of the checkpoint every N steps (pick by separation test)")
     args = ap.parse_args()
     dev = "cuda"
@@ -173,7 +175,11 @@ def main():
     S1.load_state_dict(ck1["ema"], strict=False)
     mech_b = MechBranch(Cf=args.Cf, Cs=args.Cs).to(dev)
     amb_b = AmbientBranch().to(dev)
-    params = list(mech_b.parameters()) + list(amb_b.parameters())
+    if args.freeze_mech:                       # only the room branch learns (keeps "Room & noise" from losing the background)
+        mech_b.requires_grad_(False)
+        params = list(amb_b.parameters())
+    else:
+        params = list(mech_b.parameters()) + list(amb_b.parameters())
     opt = torch.optim.AdamW(params, lr=args.lr, betas=(0.8, 0.99), weight_decay=0.0)
     Rt = None
     if distill:
@@ -194,8 +200,9 @@ def main():
     else:
         if args.init:
             ck = torch.load(args.init, map_location=dev)
-            mech_b.load_state_dict(ck["mech"]); amb_b.load_state_dict(ck["amb"])
-            print(f"branches from {args.init} (step {ck['step']})")
+            src = ("ema_mech", "ema_amb") if args.init_ema else ("mech", "amb")
+            mech_b.load_state_dict(ck[src[0]]); amb_b.load_state_dict(ck[src[1]])
+            print(f"branches from {args.init} (step {ck['step']}, {'averaged' if args.init_ema else 'raw'} weights)")
         if D is not None and args.init_judges:
             D.load_state_dict(torch.load(args.init_judges, map_location=dev)["D"])
             print(f"judges from {args.init_judges}")
