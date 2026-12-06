@@ -49,12 +49,21 @@ N_NOISE = (NOISE_LO + NOISE_HI) // NOISE_STEP + 1
 ET = 440.0 * 2 ** ((np.arange(88) - 48) / 12)
 
 
+SMD_LABEL = "3000"                 # the Saarland Music Data piano, as a "year" (data/smd48, analysis/smd_tables.py)
+
+
 def load_tuning(path="data/tuning/tuning_smooth.npz", years=()):
+    """Pooled cents [88], cents per year [ny, 88], B [88], log B scale per year [ny] (SMD: its own measured tables)."""
     t = np.load(path)
     ty = [str(int(y)) for y in t["years"]]
-    cy = np.stack([t["cents_year"][ty.index(y)] if y in ty else t["cents"] for y in years]) if years \
-        else t["cents"][None]
-    return t["cents"], cy, t["B"]
+    smd = np.load("data/tuning/smd_tables.npz") if SMD_LABEL in years else None
+    def row(y):
+        if y == SMD_LABEL: return smd["cents"]
+        return t["cents_year"][ty.index(y)] if y in ty else t["cents"]
+    cy = np.stack([row(y) for y in years]) if years else t["cents"][None]
+    bs = np.array([float(np.log(np.median(smd["B"] / t["B"]))) if y == SMD_LABEL else 0.0 for y in years]) if years \
+        else np.zeros(1)
+    return t["cents"], cy, t["B"], bs
 
 
 class KeyNetOsc(nn.Module):
@@ -74,7 +83,8 @@ class KeyNetOsc(nn.Module):
         self.register_buffer("bank_a", p.to(torch.complex64))
         self.register_buffer("bank_g", (1 - p.abs()).to(torch.float32))
         # tuning: measured tables + learned corrections
-        cents, cents_y, Bt = load_tuning(years=self.years)
+        cents, cents_y, Bt, b_scale = load_tuning(years=self.years)
+        self.register_buffer("B_year", torch.tensor(b_scale, dtype=torch.float32), persistent=False)   # log scale of B
         self.register_buffer("et", torch.tensor(ET, dtype=torch.float32))
         self.register_buffer("cents", torch.tensor(cents, dtype=torch.float32))
         self.register_buffer("cents_year", torch.tensor(cents_y, dtype=torch.float32))
@@ -151,10 +161,12 @@ class KeyNetOsc(nn.Module):
             try:
                 ev = np.load("data/tuning/reverb_events.npz")
                 Rv, bands = ev["R"], ev["bands"]
+                if SMD_LABEL in self.years:
+                    Rv = np.concatenate([Rv, np.load("data/tuning/smd_tables.npz")["reverb"]])
                 centers = np.sqrt(bands[:, 0] * bands[:, 1])
                 for yi, y in enumerate(self.years or ["0"]):
                     m = Rv[:, 0] == int(y)
-                    med = [np.nanmedian(Rv[m, 3 + j]) if m.sum() > 5 else np.nan for j in range(len(bands))]
+                    med = [np.nanmedian(Rv[m, 3 + j]) if np.isfinite(Rv[m, 3 + j]).sum() > 5 else np.nan for j in range(len(bands))]
                     for k, f in enumerate(fk):
                         j = int(np.argmin(np.abs(np.log(centers) - np.log(f))))
                         v = med[j] if np.isfinite(med[j]) else 1.9
@@ -193,7 +205,8 @@ class KeyNetOsc(nn.Module):
         """Hz [88, P] (pooled tuning) or [len(year), 88, P] for year indices."""
         c = self.cents + self.cents_corr if year is None else self.cents_year[year] + self.cents_corr
         f0 = self.et * 2 ** (c / 1200)
-        return f0[..., None] * self.harm * torch.sqrt(1 + torch.exp(self.log_B)[:, None] * self.harm ** 2)
+        B = torch.exp(self.log_B) if year is None else torch.exp(self.log_B + self.B_year[year][..., None])
+        return f0[..., None] * self.harm * torch.sqrt(1 + B[..., None] * self.harm ** 2)
 
     def response(self, f):
         """Bin power for a partial of model power 1 at its peak: |H_b(f)|^2, [..., n_bins]."""

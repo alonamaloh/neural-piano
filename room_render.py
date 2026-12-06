@@ -50,7 +50,7 @@ def wet_power(q, a, g):
 
 
 @torch.no_grad()
-def render_wet(qt, freqs, n_samples, seed=0, wander=0.15, floor=1e-5):
+def render_wet(qt, freqs, n_samples, seed=0, wander=0.05, floor=1e-5):
     """Wet oscillators: qt [B, T, nc, 88, P] tail power -> [B, nc, n_samples].
     Amplitude 2 sqrt(qt e^-16), interpolated between frame centres; phase random per channel,
     plus a random walk of std `wander` radians per frame."""

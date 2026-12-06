@@ -529,7 +529,7 @@ struct OscBank {
     // over the frame), so the tail is diffuse and adds in power to the dry partial (room_render.py).
     bool wet = false;
     uint64_t rng = 0x9E3779B97F4A7C15ull;
-    static constexpr float WANDER = 0.15f;
+    float WANDER = 0.05f;                  // phase walk per frame (radians, std); 0.05 measured best (design/research_plan.md)
     float uni() { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return static_cast<float>(rng >> 40) * (1.0f / 16777216.0f); }
     float gauss() { return (uni() + uni() + uni() + uni() - 2.0f) * 1.7320508f; }      // approx. N(0, 1)
     OscBank(const KeyOsc& m, int hop_, bool wet_ = false) : P(m.P), nc(m.nc), hop(hop_), sr(m.sr), wet(wet_) {

@@ -75,8 +75,8 @@ def stereo_phase(dev):
     """Measured phase of R relative to L per (year, key, partial): data/tuning/stereo_phase.npz (analysis/fit_stereo.py)."""
     if dev not in _PHASE:
         t = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data/tuning/stereo_phase.npz"))
-        assert [str(y) for y in t["years"]] == YEARS
-        _PHASE[dev] = torch.tensor(t["phase"], dtype=torch.float32, device=dev)
+        ty = [str(y) for y in t["years"]]
+        _PHASE[dev] = torch.tensor(t["phase"][[ty.index(y) for y in YEARS]], dtype=torch.float32, device=dev)
     return _PHASE[dev]
 
 

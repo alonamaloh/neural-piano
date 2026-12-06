@@ -130,10 +130,16 @@ def frame_features(ev, n, dev):
     return features_torch({k: v.to(dev) for k, v in ev.items()}, n, FRAME_SR, offset=1)
 
 
+def add_year(label):
+    """A recording outside MAESTRO (e.g. "3000" = SMD) becomes one more "year" (after the MAESTRO ones)."""
+    if label not in YEARS:
+        YEARS.append(label)
+
+
 class SpecCorpus:
-    def __init__(self, root, split, workers=16):
+    def __init__(self, root, split, workers=16, label=None):
         self.root, self.rows = root, read_index(root, split)
-        self.year = [YEAR_OF[r["id"]] for r in self.rows]
+        self.year = [label] * len(self.rows) if label else [YEAR_OF[r["id"]] for r in self.rows]
         self.spec = [np.load(os.path.join(root, "spec", r["id"] + ".npy"), mmap_mode="r")
                      for r in self.rows]
         self.n_frames = np.array([len(s) for s in self.spec])
@@ -292,6 +298,11 @@ def train(args):
     os.makedirs(args.out, exist_ok=True)
     ckpt_path = os.path.join(args.out, "ckpt.pt")
     train_set, val_set = SpecCorpus(args.data, args.train_split), SpecCorpus(args.data, "validation")
+    extra_train = extra_val = None
+    if args.extra_data:                       # another dataset as one more "year", drawn with probability extra_weight
+        add_year(args.extra_label)
+        extra_train = SpecCorpus(args.extra_data, "train", label=args.extra_label)
+        extra_val = SpecCorpus(args.extra_data, "validation", label=args.extra_label)
     if args.arch in ("keynet", "keynet2", "keynet_osc"):
         config = dict(arch=args.arch, C=args.C, N=args.C, H=2 * args.C, n_blocks=args.blocks)
         if data_sr == 48000:
@@ -316,7 +327,16 @@ def train(args):
     step, best, grafted = 0, float("inf"), False
     if args.init and not os.path.exists(ckpt_path):      # fine-tune: weights only, new parameters start at zero
         ck0 = torch.load(args.init, map_location=dev, weights_only=False)
-        missing, unexpected = net.load_state_dict(ck0["ema"], strict=False)
+        sd0, own = ck0["ema"], net.state_dict()
+        for k, v in list(sd0.items()):        # graft new years: rows of the old years kept, new rows added
+            if k in own and v.shape != own[k].shape and v.shape[1:] == own[k].shape[1:] and v.shape[0] < own[k].shape[0]:
+                new = own[k].clone()
+                new[:v.shape[0]] = v
+                if k in dict(net.named_parameters()) and not k.startswith("room_"):
+                    new[v.shape[0]:] = v.mean(0)     # learned per-year values: start from the average year
+                sd0[k] = new                          # buffers and the room: the new year's own measured start
+                print(f"grafted {k}: {tuple(v.shape)} -> {tuple(new.shape)}", flush=True)
+        missing, unexpected = net.load_state_dict(sd0, strict=False)
         ema.load_state_dict(net.state_dict())
         print(f"initialized from {args.init} (step {ck0['step']}); new: {missing}; dropped: {unexpected}", flush=True)
     if os.path.exists(ckpt_path):
@@ -353,6 +373,8 @@ def train(args):
     vrng = random.Random(1234)
     val = [collate([val_set.random_clip(vrng, n) for _ in range(args.batch)])
            for _ in range(args.val_clips // args.batch)]
+    val_x = [collate([extra_val.random_clip(vrng, n) for _ in range(args.batch)])
+             for _ in range(max(1, args.val_clips // args.batch // 2))] if extra_val else []
     G = load_vocoder(args.vocoder) if args.vocoder else None
     bank = LogBank(SR).to(dev)
     log = open(os.path.join(args.out, "log.csv"), "a", newline="")
@@ -368,10 +390,11 @@ def train(args):
             while True:
                 picks = []
                 for _ in range(args.batch):
-                    w_ = np.maximum(train_set.n_frames - n, 0)
-                    i_ = rng.choices(range(len(train_set.rows)), w_)[0]
-                    picks.append((i_, rng.randrange(0, train_set.n_frames[i_] - n)))
-                bq.put(collate(list(ex.map(lambda p: train_set.clip(p[0], p[1], n), picks))))
+                    ds = extra_train if (extra_train is not None and rng.random() < args.extra_weight) else train_set
+                    w_ = np.maximum(ds.n_frames - n, 0)
+                    i_ = rng.choices(range(len(ds.rows)), w_)[0]
+                    picks.append((ds, i_, rng.randrange(0, ds.n_frames[i_] - n)))
+                bq.put(collate(list(ex.map(lambda p: p[0].clip(p[1], p[2], n), picks))))
 
     threading.Thread(target=producer, daemon=True).start()
     t0, acc = time.time(), []
@@ -401,6 +424,11 @@ def train(args):
                 v = np.mean([a.item() for a, _ in vp]) * DB_PER_UNIT
                 ve = np.mean([e.item() for _, e in vp]) * DB_PER_UNIT
             line = f"step {step:7d}  VALIDATION spectrogram err {v:.3f} dB, band energy err {ve:.2f} dB"
+            if val_x:
+                with torch.no_grad():
+                    vx = np.mean([spec_loss(ema, b, n_burn, dev).item() for b in val_x]) * DB_PER_UNIT
+                line += f"  | {args.extra_label} spectrogram err {vx:.3f} dB"
+                logw.writerow([step, "val_extra_db", f"{vx:.4f}"])
             logw.writerow([step, "val_db", f"{v:.4f}"])
             if G is not None:
                 r = chain_eval(ema, G, val_set, bank, os.path.join(args.out, "samples", f"s{step}"))
@@ -443,6 +471,9 @@ def main():
     t.add_argument("--steps", type=int, default=100_000)
     t.add_argument("--batch", type=int, default=32)
     t.add_argument("--len", type=float, default=8.0, help="seconds per clip")
+    t.add_argument("--extra-data", help="another dataset (same layout, e.g. data/smd48) trained as one more year")
+    t.add_argument("--extra-label", default="3000", help="its year label (3000 = SMD)")
+    t.add_argument("--extra-weight", type=float, default=0.2, help="share of training clips drawn from it")
     t.add_argument("--burn", type=float, default=2.0, help="seconds at the start of a clip without loss")
     t.add_argument("--lr", type=float, default=1e-3)
     t.add_argument("--w-energy", type=float, default=0.0, help="weight of the octave-band energy loss")

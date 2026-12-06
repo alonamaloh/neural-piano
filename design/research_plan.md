@@ -161,3 +161,20 @@ branch took over the steady background), and quality did not improve (corr 0.662
 runs/res2_03_failed. DECISION: retune the room branch only (--freeze-mech, start from averaged weights):
 runs/res2_04. The hammer-and-key sounds don't depend on the hall tail, and a frozen branch can't steal the
 background. The SMD spectrograms were computed on the GPU (under 5 minutes).
+
+2026-12-05, where the quality went (analysis/osc_compare.py, 12 held-out clips, C++ engine, filter-bank corr / dB err):
+  old oscillators (hall baked in) 0.688 / 5.36; new DRY oscillators 0.700 / 5.70 (the dry tone network is fine);
+  new dry + tail with phase walk 0.15: 0.641 / 5.01; walk 0.5: 0.577 / 4.95; walk 1.0: 0.533 / 5.33;
+  no walk: 0.676 / 5.54 (tail 70%: 0.688 / 5.55); walk 0.05: 0.665 / 5.38 (tail 85%: 0.675 / 5.39; 70%: 0.683 / 5.43).
+  Full plugin on the same clips: v0.1 0.667 / 4.11.
+The phase walk smears each partial into its neighbours (noisier frames than the real hall); a fixed phase is
+the physical case (a hall's response to a steady tone is a steady tone) but partial cancellations raise the
+level error. DECISION: walk 0.05 rad/frame (engine and training); retune the room branch with it
+(runs/res2_04 was trained with 0.15): runs/res2_05, 2000 steps, frozen hammer-and-key branch. Then
+recalibrate, separation test, compare with v0.1, and listening samples for the user before any release.
+
+2026-12-05: SMD training started (item 6): runs/s1_osc_06, KeyNetOsc (dry + room) from s1_osc_05, MAESTRO + SMD
+(data/smd48) with SMD as an 11th year (label 3000), 20% of clips, 10000 steps. New per-year rows grafted:
+learned ones (year_in, eq, pan_year) start at the average year; tuning (cents_year), inharmonicity scale
+(B_year, x1.10) and room start from SMD's own measurements (data/tuning/smd_tables.npz). stereo_phase.npz
+gained a 3000 row (old file kept as stereo_phase_maestro_only.npz). Validation adds an SMD spectrogram error.
