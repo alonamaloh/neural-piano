@@ -7,14 +7,15 @@ recordings. MIDI in, stereo audio out.
   attack to release, comes from a small neural network (KeyNetOsc), given the keys, the velocities
   and the pedal. Sympathetic ringing with the pedal down is included.
 - **Everything else:** hammer and key noise, the attack "thump", air and hiss come from a second,
-  small network (the residual vocoder).
+  small network (the noise network).
 - **The hall:** a learned echo per recording, for the partials and the noise alike, with its own
   control (0% gives a dry piano for your own reverb).
 - **Trained on** [MAESTRO v3](https://magenta.tensorflow.org/datasets/maestro) (about 200 hours of
   Yamaha Disklavier concert recordings, with their exact MIDI) and the
   [Saarland Music Data](https://zenodo.org/records/13753319) (about 5 hours, a studio Disklavier).
   Both networks are trained together on the final audio, against the real recordings.
-- **Runs in real time on a laptop CPU.** It uses about half of one core of an Apple M2 at 48 kHz.
+- **Runs in real time on a laptop CPU.** On an x86 desktop the engine runs about 4.8 times faster
+  than real time.
 
 ## Download
 
@@ -116,10 +117,11 @@ and the real-time engine in detail.
 The Python files train the networks with PyTorch on a GPU. The C++ engine in `cpp/` runs them in the
 plugin, and `export_osc48.py` converts trained checkpoints into `plugin/models/*.bin`. The design
 notes and the experiment log are in `design/`; `design/research_plan.md` is the current plan.
-`data/tuning/` holds measurements from the recordings: tuning per key and year, stereo phase per
-partial, and hall reverb times.
+`data/tuning/` holds measurements from the recordings: tuning per key and recording, stereo phase per
+partial, hall reverb times, and the calibration of the hall's echo of the noise.
 
-Training needs the MAESTRO v3 audio (about 100 GB), which is not included here.
+Training needs the MAESTRO v3 audio (about 100 GB) and the Saarland Music Data (about 3 GB), which
+are not included here.
 
 ## License
 

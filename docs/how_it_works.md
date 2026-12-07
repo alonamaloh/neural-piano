@@ -26,11 +26,12 @@ with sound and programming, but tries to explain every term it uses.
 ## 1. The big picture
 
 ```
- MIDI ──► tone network ──► loudness of every partial ──► oscillators ─────────────┐
- (keys,    (KeyNetOsc)     of every key, every 2 ms      (88 keys × 32 sines)     │
- pedals)        │                                                                 ├─► stereo audio
-                │                                                                 │
-                └──────► noise description ──► noise network ─────────────────────┘
+ MIDI ──► tone network ──► loudness of every partial ──► oscillators ──────────────┐
+ (keys,    (KeyNetOsc)     of every key, every 2 ms      (88 keys × 32 sines)      │
+ pedals)        │                 │                                                │
+                │                 └──────────────────► hall's echo ────────────────┤
+                │                                     (partials and noise)         ├─► stereo audio
+                └──────► noise description ──► noise network ──────────────────────┘
                          (hammer, keys, pedals,     (hammer-and-key branch
                           steady background)         + room branch)
 ```
@@ -45,12 +46,14 @@ Neural Piano makes these two parts in two different ways:
   partials of the other strings (for sympathetic ringing). The network never draws waveforms,
   only loudness curves, so the pitch is exact by construction.
 - **Everything else** (the noise) comes from a second, smaller network that does produce audio
-  samples. It's split into a **hammer-and-key branch** and a **room branch**. The plugin's
-  "Room & noise" control turns down the room branch only.
+  samples. It's split into a **hammer-and-key branch** and a **room branch**.
+- **The hall's echo** is a separate, learned part per recording: a decaying copy of every partial
+  and of the noise. The plugin's "Reverb" control scales it, so 0% gives a dry piano.
 
-Both networks were trained on about 200 hours of real concert recordings, with the exact MIDI of
-each performance (section 3). They are small enough to run in real time on a laptop CPU: about
-half of one core of an Apple M2.
+Both networks were trained on about 205 hours of real recordings with the exact MIDI of each
+performance (section 3), first separately and then together, on the final audio (section 10).
+They are small enough to run in real time on a laptop CPU: on an x86 desktop the engine runs about
+4.8 times faster than real time.
 
 ## 2. What a piano sound is made of
 
@@ -91,7 +94,13 @@ MIDI, with an accuracy of a few milliseconds. That gives matched pairs: *this* M
 
 The audio is used at 48 kHz in stereo. The recordings come from 10 different years with different
 pianos, halls and microphone setups, so every model part that depends on the recording is learned
-**per year**. The plugin's "Recording" control chooses which year to imitate.
+**per year**.
+
+A second, smaller collection, the **Saarland Music Data** (SMD: about 5 hours, 50 pieces, also a
+Disklavier, recorded closer in a studio), is added as an 11th "year". It shares everything else
+with the MAESTRO years and has its own tuning, stereo phase, tone curve and hall. In training it
+makes up 20% of the excerpts, about 8 times its share of the audio. The plugin's "Recording" control
+chooses which to imitate: "MAESTRO 2004" … "MAESTRO 2018", or "SMD studio".
 
 Several facts were measured directly from the recordings and given to the model as starting
 points, instead of being learned from scratch (scripts in `analysis/`, results in `data/tuning/`):
@@ -197,7 +206,7 @@ The same network runs separately for each key that is active (held, or struck wi
 
 - that key's 4 MIDI numbers, the 3 pedals and the key's position on the keyboard;
 - a learned code for the key (16 numbers), so the network can treat each key a little differently;
-- a learned code for the recording year (16 numbers).
+- a learned code for the recording (16 numbers), one per MAESTRO year and one for SMD.
 
 These go through 4 gated recurrent layers (96 channels each). Every 2 ms the hammer path outputs:
 
@@ -212,7 +221,7 @@ These go through 4 gated recurrent layers (96 channels each). Every 2 ms the ham
 
 ![Partial envelopes of C4 from the tone network](img/envelopes.png)
 
-*What the tone network produces for one note: C4 struck at velocity 76, held 1.5 s, then released. Each partial jumps up at the hammer strike (the fundamental keeps growing for about 0.2 s), then decays at its own rate, and the higher partials die away faster. After the release, the decay speeds up. The network learned from hall recordings, so the sound after a release includes the hall's echo.*
+*What the tone network produces for one note: C4 struck at velocity 76, held 1.5 s, then released. Each partial jumps up at the hammer strike, then decays at its own rate, and the higher partials die away faster. At the release the damper drops the partials by about 30 dB within 0.1 s. This is the dry sound: the hall's echo is a separate part (section 7.4) and isn't shown.*
 
 ### 7.2 The body path: the pedals
 
@@ -239,7 +248,7 @@ partials, as in a real piano.
 
 ![Sympathetic ringing with and without the pedal](img/sympathetic.png)
 
-*The string bank at work: a C major chord is held for 0.3 s, and the plot shows the total sound of the 84 strings that were *not* played. With the pedal up (gray), they pick up a little energy while the chord sounds, then their dampers silence them. With the pedal down (blue), they keep ringing along, about 25 dB louder after one second and 50 dB louder after two.*
+*The string bank at work: a C major chord is held for 0.3 s, and the plot shows the total sound of the 84 strings that were *not* played. With the pedal up (gray), they pick up a little energy while the chord sounds, then their dampers silence them. With the pedal down (blue), they keep ringing along, about 33 dB louder after one second and 40 dB louder after two.*
 
 ### 7.4 Tuning, stereo and the recording
 
@@ -251,6 +260,12 @@ partials, as in a real piano.
   to the noise and, at each partial's own frequency, to the partials.
 - **Steady floor:** a learned constant spectrum per channel: the recordings' background (hiss,
   hum, air). It becomes the input of the room branch of the noise network.
+- **The hall (dry and wet):** the network produces a *dry* piano. The hall's echo is modeled
+  separately, per recording and channel, by two learned curves over frequency: how long the hall
+  rings (its reverberation time, starting from the measured ones) and how loud its echo is. For
+  each frequency band, the echo's energy builds up from everything played (partials and noise)
+  and decays at the hall's rate. The echo levels were checked against the real halls after key
+  releases and corrected per year; they now agree within about 1–2 dB.
 
 ### 7.5 How the tone network is trained
 
@@ -264,7 +279,8 @@ The network's output for each frame is turned into a predicted spectrogram frame
 
 This is compared with the filter-bank frames of the real recording. The loss is the average
 absolute difference in log power per band, plus a term for the energy of each octave band. On
-held-out recordings the error is about 3.2 dB per band and frame.
+held-out recordings the error is about 3.2 dB per band and frame. This is the first stage; the
+network is then trained further on the final audio, together with the noise network (section 10).
 
 Training on frames instead of audio has a big advantage. The network is judged on *how much*
 energy is at each frequency, not on matching the exact waveform, which is unpredictable anyway.
@@ -289,6 +305,10 @@ frequency, in both channels:
   that key, partial and year (section 3). This reproduces the real microphones' stereo image of
   each note, which a simple left/right gain can't do.
 - Partials above 20 kHz or above half the sample rate are skipped.
+- **The hall's echo of the partials** is a second oscillator per partial, at the same frequency,
+  whose loudness follows the hall's echo of that partial (section 7.4). It starts at a random phase,
+  which drifts very slowly, and is independent between left and right, like sound arriving from all
+  directions in a hall.
 
 The tone network decides only loudness, and the frequencies come from measurements. So the
 oscillators' pitch is always exact and stable, and a note held for 30 seconds sounds as clean as a
@@ -325,23 +345,31 @@ The steady background doesn't need fine timing, so it doesn't need a sample-rate
 (about 38,000 parameters):
 
 - A fixed set of 24 band-pass filters, spaced evenly in pitch from 40 Hz to 22 kHz, shapes
-  random noise into 24 bands per channel.
+  random noise into 24 bands per channel, each band with its own independent noise (so their
+  powers add smoothly).
 - A small network running every 2 ms sets the level of each band. Its inputs are the tone
   network's steady floor and the music's loudness per octave, smoothed over about 200 ms. So the
   background can swell slightly with loud passages, as a real hall's does.
 
-The plugin's **"Room & noise"** control scales this branch only, from 100% (as learned) down to 0
-(silent). The hammer and key sounds are not affected.
+The plugin's **"Room & noise"** control turns the steady background down, from 100% (as learned)
+to 0 (silent), and leaves each note's key and hammer noise alone. It scales the room branch, and
+it also gates the hammer-and-key branch with the MIDI: that branch stays at full level for 60 ms
+after every key strike, key release and pedal change, then fades over about 60 ms. Training alone
+couldn't keep the two branches strictly apart (the hammer-and-key branch tends to pick up some of
+the background), so the gate makes the control reliable whatever the networks do.
+
+**The hall's echo of the noise** (the thud and the action, reverberating in the hall) is made the
+same way as the room branch's sound: the echo's energy per frequency band (section 7.4) sets the
+level of 24 bands of independent noise.
 
 ![Real audio vs Neural Piano and its three parts](img/parts.png)
 
-*The same five seconds as rendered by the plugin's engine, taken apart (rendered from the same MIDI). The oscillators carry all the pitched content and nothing else; nothing at all above about 8 kHz. The hammer-and-key branch makes the short broadband bursts at each note. The room branch makes a steady background, including the faint hum lines of the hall.*
+*The same five seconds as rendered by the plugin's engine, taken apart (rendered from the same MIDI). The oscillators (with the hall's echo) carry the pitched content. The hammer-and-key branch makes the short broadband bursts at each note. The room branch makes a steady background, including the faint hum lines of the hall.*
 
 ### 9.3 How it was trained
 
-The noise network was trained after the tone network, which stays fixed. The oscillators play the
-partials, the noise network adds its output, and the sum is compared with the real recording
-directly as audio:
+The noise network is trained on audio. The oscillators play the partials and the hall's echo, the
+noise network adds its output, and the sum is compared with the real recording:
 
 - **Spectral losses:** differences between the magnitude spectra of the generated and the real
   audio, at several time–frequency resolutions, for left, right, their sum (the center) and their
@@ -349,30 +377,39 @@ directly as audio:
 - **Judges** (adversarial training, as in the HiFi-GAN and UnivNet vocoders): small networks
   trained at the same time to tell real from generated audio. The noise network is trained to
   fool them, which pushes it toward sounding natural, beyond what spectral averages capture.
+- **An over-production penalty:** extra cost wherever the generated audio is more than 3 dB louder
+  than the real one, weighted mostly above 2 kHz. Without it, the networks added too much bright click and hiss at the attacks.
+- **An attack loss:** the first 30 ms after every key strike compared with a short (5 ms) window.
+  With only the long windows above, a hammer click lasting a few milliseconds barely counts.
 
-It was built up in steps. First, a larger single-branch noise network was trained against real
-audio. Then the two-branch version learned to copy that network's output (**distillation**),
-and finally it was fine-tuned against the real recordings. The released version is a checkpoint
-from that fine-tuning, chosen with a test that plays isolated notes and checks that "Room & noise"
-at 0 removes the background between notes without changing the attacks. Later checkpoints scored
-the same on quality, but the hammer-and-key branch had started to produce the background itself,
-so the control stopped working. Picking the checkpoint by that test, not by the quality score
-alone, caught it.
+It was built up in steps: a single-branch noise network, a two-branch version distilled from it,
+and then training against the real recordings, at first with the tone network fixed and finally
+together with it (section 10).
 
 ## 10. Training
 
 A summary of the whole process (all on one 12 GB GPU):
 
-1. **Data preparation.** MAESTRO is converted to 48 kHz stereo, and its filter-bank frames are
-   computed once and stored.
+1. **Data preparation.** MAESTRO and SMD are converted to 48 kHz stereo, and their filter-bank
+   frames are computed once and stored.
 2. **Measurements.** Tuning, stereo phase and reverberation tables (section 3).
-3. **Tone network.** Trained on frames (section 7.5): random 6-second excerpts in small batches,
-   starting each excerpt with a 1.5-second "burn-in" period whose output is not scored, so the network's
-   memory is in a realistic state. Validation uses recordings held out from training.
-4. **Noise network.** Trained on audio with the tone network fixed (section 9.3).
-5. **Export.** `export_osc48.py` writes both networks into two binary files (`plugin/models/ko.bin`
-   and `res.bin`), with every year's tables included. It also writes a reference output computed
-   in PyTorch, which the C++ engine must reproduce. It matches to within rounding.
+3. **Tone network, on frames** (section 7.5): random 6-second excerpts in small batches, starting
+   each excerpt with a 1.5-second "burn-in" period whose output is not scored, so the network's
+   memory is in a realistic state. Then the same with the hall made separate (dry partials plus a
+   learned echo), and with SMD added.
+4. **Noise network, on audio,** with the tone network fixed (section 9.3).
+5. **Both together, end to end.** The oscillators and the hall's echo are differentiable, so the
+   audio losses of section 9.3 also train the tone network: it learns from the final sound, attacks
+   and decays included, not only from frames. A small weight on its old frame loss keeps it
+   anchored. To fit in memory, the oscillators' waveforms are recomputed during the backward pass
+   instead of being stored. Two rounds of about 3 hours each; the second added the attack loss.
+6. **Checks** on held-out recordings, among them: how well the full plugin's spectrogram follows
+   the real recording, partial levels of isolated notes, the attack noise in the first 80 ms, the
+   hall's level after releases, and the separation of the "Room & noise" control. Listening tests
+   use renderings scaled to the real recording's perceived loudness.
+7. **Export.** `export_osc48.py` writes both networks into two binary files (`plugin/models/ko.bin`
+   and `res.bin`), with every recording's tables. A reference output computed in PyTorch checks
+   that the C++ engine reproduces the networks.
 
 Design decisions and experiment results are logged in `design/research_plan.md` and
 `design/oscillator_vocoder.md`.
@@ -389,13 +426,14 @@ machine-learning library, which keeps it small and its timing predictable.
 2. Runs the tone network one step: the hammer path for each active key, the body path, the string
    bank.
 3. Runs the noise network's two branches for 96 samples.
-4. Runs the oscillators for 96 samples.
+4. Runs the oscillators for 96 samples, and the hall's echo (of the partials and of the noise).
 5. Adds it all up. The oscillators and the room branch are delayed by 31 samples (0.65 ms) to line
    up with the hammer-and-key branch, whose sub-band filters need that much time.
 
-**Speed.** On an x86 desktop the engine runs about 6× faster than real time: per 2 ms frame, the
-tone network takes about 0.12 ms, the noise network 0.15 ms and the oscillators 0.05 ms. On an
-Apple M2, the plugin uses a little over half of one core. The main techniques:
+**Speed.** On an x86 desktop the engine runs about 4.8× faster than real time: per 2 ms frame, the
+tone network takes about 0.13 ms, the noise network 0.15 ms, and the oscillators with the hall's
+echo 0.14 ms. Apple silicon runs a different code path (below); the cloud builds' speed test on a
+small virtual Mac gives about 1.3× real time, and a real M-series Mac is faster. The main techniques:
 
 - **Vector instructions:** most of the work is matrix multiplications, done 8 numbers at a time
   with AVX2 instructions on Intel/AMD processors. On Apple silicon the same code runs through
@@ -416,25 +454,27 @@ Apple M2, the plugin uses a little over half of one core. The main techniques:
   resampler converts the output (windowed sinc interpolation, 32 taps).
 - It reports its latency to the host (0.65 ms plus the resampler's 0.33 ms), and the host
   compensates for it.
-- **Controls:** Recording (which year's tables the engine uses; switching doesn't allocate
-  memory), Volume, and Room & noise.
+- **Controls:** Recording (which recording's tables the engine uses; switching doesn't allocate
+  memory), Volume, Room & noise, and Reverb (0–150%, default 100%).
 - Both model files are embedded in the plugin itself, so there are no separate files to install.
 
 ## 12. Limitations and work in progress
 
-- **Background level.** Since v0.2 the room branch is calibrated per band against the recordings'
-  room tone (within about 0.5–2.5 dB). Rumble below 40 Hz is still missing, and the hammer clicks
-  above 5 kHz are somewhat weaker than in the recordings.
-- **Reverberation.** Since v0.2 the tone network produces a *dry* piano, and the hall's echo is a
-  learned tail per recording year: one extra oscillator per partial, at the same frequency, whose
-  level follows the hall's decay at that frequency (1.5–1.8 s in the middle range, longer in the bass).
-  The "Reverb" control scales it. Played this way, the tail matches the recordings slightly less well
-  than the old hall-baked tone (match 0.662 at 70% against 0.667), so the default is 70%.
-- **A second, closer-miked piano.** The Saarland Music Data (SMD, about 5 hours, recorded on a
-  Disklavier in a studio) is being prepared as an additional "Recording" choice.
+Measured on held-out recordings, with renderings matched to the real recordings' loudness:
+
+- **The first 10 ms of an attack** (the hammer's "tock") is still too weak in its low part
+  (125–500 Hz, about 10 dB), most audibly in the treble. From 10 ms on, the thud matches.
+- **Treble partials** above the fundamental are 3–8 dB too strong: the treble is too bright.
+- **The steady background** is 3–8 dB quieter than in the recordings, and rumble below 40 Hz is
+  missing.
+- **Dynamics:** loud passages come out somewhat quieter than they should, by about 2 dB for every
+  10 dB of loudness.
+- **A few halls:** MAESTRO 2013 still reverberates too much in the low mid range (up to about 6 dB
+  at 250–500 Hz), and 2015 by about 3 dB.
 - **Not modeled:** "phantom" partials (extra tones at the sums of partial frequencies, from the
-  strings' tension changing in loud bass notes) and the longitudinal vibration of the strings.
-  Both are real and audible in loud bass notes.
+  strings' tension changing in loud bass notes), the longitudinal vibration of the strings, the
+  slight pitch glide of a loud note as it settles, and the beating between the 2–3 strings of a
+  note.
 
 ## 13. Where things are in the code
 
@@ -444,12 +484,12 @@ Apple M2, the plugin uses a little over half of one core. The main techniques:
 | `logbank.py` | the filter bank (section 4) |
 | `model.py` | the gated recurrent layer and the scan (section 6) |
 | `keynet_osc.py` | the tone network (section 7) |
-| `stage1.py` | training the tone network |
+| `stage1.py` | training the tone network on frames |
 | `resid2.py`, `gan48.py`, `gan.py`, `pqmf.py` | the noise network, its losses and judges (section 9) |
-| `train_resid2.py`, `train_resid48.py` | training the noise network |
-| `room_render.py` | the hall-tail renderer (work in progress) |
+| `train_resid2.py`, `train_resid48.py` | training the noise network on audio, and both networks end to end (`--train-tone --joint`) |
+| `room_render.py` | the hall's echo, as rendered in training (partials and noise) |
 | `export_osc48.py` | writes the model files for the C++ engine |
-| `analysis/` | the measurements of section 3, and evaluation tools |
+| `analysis/` | the measurements of section 3, and the evaluation tools of section 10 (`osc_compare.py`, `note_compare.py`, `attack_noise_shape.py`, `hall_level.py`, `separation_test.py`, `loudness.py`, …) |
 | `cpp/engine48.h` | the real-time engine (section 11) |
 | `cpp/plugin_core.h` | resampling, MIDI handling and latency for the plugin |
 | `plugin/` | the JUCE plugin |

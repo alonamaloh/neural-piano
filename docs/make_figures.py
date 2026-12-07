@@ -3,7 +3,7 @@
     python3 docs/make_figures.py            # writes docs/img/*.png (CPU only, a few minutes)
 
 Needs data/maestro48s (the converted MAESTRO audio, not in the repository), the tone network's
-checkpoint (runs/s1_osc_04/ckpt_10000.pt) and the C++ engine built in cpp/test_core.
+checkpoint (TONE below, the one exported to plugin/models) and the C++ engine built in cpp/test_core.
 """
 import csv, math, os, subprocess, sys
 
@@ -20,12 +20,14 @@ sys.path.insert(0, ROOT)
 os.chdir(ROOT)
 import stage1
 stage1.use_data("data/maestro48s")
+stage1.add_year("3000")                       # the released models include the SMD studio piano as an 11th recording
 from stage1 import YEARS, YEAR_OF, build_stage1, frame_features
 from midi_features import Performance, load_performance, clip_events, collate_events, encode_time
 from export_chain import perf_events, write_events
 from logbank import LogBank, BANK48
 
 OUT = "docs/img"
+TONE = "runs/joint_02/s1_6000_hall.pt"       # the tone network in plugin/models (v0.3)
 TMP = os.environ.get("CLAUDE_JOB_DIR", "/tmp") + "/tmp/docfig"
 SR = 48000
 BLUE, ORANGE, AQUA, GRAY, INK = "#257de0", "#f47230", "#00b894", "#b4b4b4", "#2b2b2b"
@@ -43,7 +45,7 @@ def save(fig, n):
 
 
 def load_net():
-    ck = torch.load("runs/s1_osc_04/ckpt_10000.pt", map_location="cpu", weights_only=False)
+    ck = torch.load(TONE, map_location="cpu", weights_only=False)
     net = build_stage1(ck["config"], checkpoint=False).eval()
     net.load_state_dict(ck["ema"], strict=False)
     return net
@@ -219,7 +221,7 @@ def fig_envelopes(net):
     ax.axvspan(0.2, 1.7, color="#f2f2f2", zorder=0)
     ax.text(0.22, -20, "key held", color="#777777", fontsize=9)
     ax.axvline(1.7, color="#888888", lw=0.8)
-    ax.text(1.72, -20, "key released: the damper stops the string;\nwhat remains is mostly the hall's echo", color="#777777", fontsize=9, va="top")
+    ax.text(1.72, -20, "key released: the damper stops the string\n(dry sound; the hall's echo is a separate part)", color="#777777", fontsize=9, va="top")
     ax.set_ylim(-110, -15); ax.set_xlim(0, 2.6)
     ax.set_xlabel("seconds"); ax.set_ylabel("partial level (dB)")
     ax.set_title("C4, velocity 76: each partial gets its own envelope from the tone network (gray: partials 6, 10, 16)")
@@ -304,7 +306,7 @@ def fig_parts():
     full, osc, res1, res0 = render(), render("--osc-only"), render("--res-only"), render("--res-only", "--room", "0")
     real = np.load(f"data/maestro48s/audio/{pid}.npy", mmap_mode="r")
     real = np.asarray(real[int(t0 * SR):int((t0 + dur) * SR)], dtype=np.float64).mean(1) / 32768
-    panels = [("Real recording", real), ("Neural Piano (all parts)", full), ("Oscillators (the partials)", osc),
+    panels = [("Real recording", real), ("Neural Piano (all parts)", full), ("Oscillators: the partials, plus the hall's echo (Reverb 100%)", osc),
               ("Noise network: hammer-and-key branch", res0), ("Noise network: room branch", res1 - res0)]
     fig, ax = plt.subplots(len(panels), 1, figsize=(10, 13), sharex=True, constrained_layout=True)
     for a, (t, x) in zip(ax, panels):
