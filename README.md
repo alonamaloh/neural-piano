@@ -8,8 +8,12 @@ recordings. MIDI in, stereo audio out.
   and the pedal. Sympathetic ringing with the pedal down is included.
 - **Everything else:** hammer and key noise, the attack "thump", air and hiss come from a second,
   small network (the residual vocoder).
-- **Trained on** [MAESTRO v3](https://magenta.tensorflow.org/datasets/maestro): about 200 hours
-  of Yamaha Disklavier concert recordings, with their exact MIDI.
+- **The hall:** a learned echo per recording, for the partials and the noise alike, with its own
+  control (0% gives a dry piano for your own reverb).
+- **Trained on** [MAESTRO v3](https://magenta.tensorflow.org/datasets/maestro) (about 200 hours of
+  Yamaha Disklavier concert recordings, with their exact MIDI) and the
+  [Saarland Music Data](https://zenodo.org/records/13753319) (about 5 hours, a studio Disklavier).
+  Both networks are trained together on the final audio, against the real recordings.
 - **Runs in real time on a laptop CPU.** It uses about half of one core of an Apple M2 at 48 kHz.
 
 ## Download
@@ -26,26 +30,42 @@ source (below).
 
 ## Install
 
-Unzip the download. Each zip also has an `INSTALL.txt` with these steps.
+Download the zip for your computer (above) and unzip it. Then:
 
 **Mac**
 
-1. Copy the plugins (in Finder, Cmd+Shift+G opens a folder by its path):
-   - `Neural Piano.component` → `~/Library/Audio/Plug-Ins/Components/` (AU: Logic, GarageBand, REAPER)
-   - `Neural Piano.vst3` → `~/Library/Audio/Plug-Ins/VST3/` (VST3: REAPER, Ableton Live, Cubase, …)
-2. macOS blocks plugins that aren't signed by a paid Apple developer account. Open Terminal and
-   run this once:
+1. In Finder, press Cmd+Shift+G and go to `~/Library/Audio/Plug-Ins/`. Copy:
+   - `Neural Piano.component` into the `Components` folder (AU: Logic, GarageBand, REAPER),
+   - `Neural Piano.vst3` into the `VST3` folder (VST3: REAPER, Ableton Live, Cubase, …).
+2. macOS blocks plugins that aren't signed by a paid Apple developer account. Open Terminal
+   (Applications > Utilities) and paste this line once:
 
        xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Neural Piano.vst3" ~/Library/Audio/Plug-Ins/Components/"Neural Piano.component"
 
-3. Restart your music program, or make it rescan its plugins.
+3. Restart your music program (or make it rescan its plugins). "Neural Piano" appears as an
+   instrument.
 
-**Windows:** copy the `Neural Piano.vst3` folder into `C:\Program Files\Common Files\VST3\` and
-restart your music program. The standalone `Neural Piano.exe` runs without one; Windows may warn
-about an unknown publisher: click "More info", then "Run anyway".
+The zip also has `Neural Piano.app`, a standalone version you can play from a MIDI keyboard
+without a music program. The first time, right-click it and choose Open.
 
-**Linux:** `mkdir -p ~/.vst3 && cp -r "Neural Piano.vst3" ~/.vst3/`, then restart your music
-program. The standalone app is `./Neural Piano`.
+**Windows**
+
+1. Copy the `Neural Piano.vst3` folder into `C:\Program Files\Common Files\VST3\` (Windows asks for
+   administrator permission; that's normal).
+2. Restart your music program. "Neural Piano" appears as a VST3 instrument.
+
+The standalone `Neural Piano.exe` runs without a music program. Windows may warn that the
+publisher is unknown: click "More info", then "Run anyway".
+
+**Linux**
+
+1. `mkdir -p ~/.vst3 && cp -r "Neural Piano.vst3" ~/.vst3/`
+2. Restart your music program. "Neural Piano" appears as a VST3 instrument.
+
+The standalone app is `./Neural Piano`.
+
+**Updating** from an earlier version: replace the old files with the new ones (same folders), and
+on a Mac run the Terminal line again.
 
 ## Using it
 
@@ -54,7 +74,7 @@ Load "Neural Piano" as an instrument on a track and play, or drop one of the MID
 
 | control | what it does |
 |---|---|
-| **Recording** | which MAESTRO year (2004–2018) to imitate: the piano, the hall and the microphones changed from year to year |
+| **Recording** | which recording to imitate: **MAESTRO 2004** … **MAESTRO 2018** (concert halls; the piano, hall and microphones changed from year to year) or **SMD studio** (a closer-miked studio piano) |
 | **Volume** | output level |
 | **Room & noise** | 100%: the steady background of the recordings (hiss, air). 0%: removed. The piano and its key noise stay. |
 | **Reverb** | the hall's echo: 0% is a dry piano (for your own reverb), 100% (default) is the learned hall, measured within about 2 dB of the real halls, up to 150% |
@@ -108,12 +128,12 @@ covers the code, the trained models (`plugin/models/`) and the measurements (`da
 In short: share and change it freely, but credit it, don't use it commercially, and release any
 changes under the same license.
 
-The trained models come from MAESTRO, which is under the same license:
+The trained models come from MAESTRO (same license) and the Saarland Music Data (see below). MAESTRO:
 Curtis Hawthorne, Andriy Stasyuk, Adam Roberts, Ian Simon, Cheng-Zhi Anna Huang, Sander Dieleman,
 Erich Elsen, Jesse Engel and Douglas Eck. "Enabling Factorized Piano Music Modeling and Generation
 with the MAESTRO Dataset." ICLR 2019. The example MIDI files in `examples/midi/` are from MAESTRO.
 
-`data/tuning/smd_tables.npz` is measured from the Saarland Music Data (SMD, version 2,
+The models are also trained on, and `data/tuning/smd_tables.npz` is measured from, the Saarland Music Data (SMD, version 2,
 [Zenodo record 13753319](https://zenodo.org/records/13753319), CC BY-NC-SA 3.0, which allows
 adaptations under a later version of the same license): Meinard Müller, Verena Konz, Wolfgang
 Bogler and Vlora Arifi-Müller. "Saarland Music Data (SMD)." Late-Breaking and Demo Session of the

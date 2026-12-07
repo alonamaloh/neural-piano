@@ -1,6 +1,12 @@
-**New in v0.2:** a **Reverb** control. The piano is now made dry, with the hall's echo as a separate,
-learned part: 0% for a dry piano to use with your own reverb, 70% (default) closest to the original
-recordings. The steady background ("Room & noise" at 100%) is now calibrated against the real recordings.
+**New in v0.3:**
+- Both networks were retrained together on the final audio, against the real recordings: stronger
+  bass fundamentals, the hammer "thud" and click at the start of each note, faster damping when keys are released.
+- The hall's echo now includes the noise (thud, action), not only the strings: much more like the
+  real halls. Reverb is 100% by default and measured within about 2 dB of the real halls.
+- "Room & noise" now removes the steady background reliably while keeping each note's key noise.
+- New Recording choice: **SMD studio** (Saarland Music Data, a closer-miked studio piano). The
+  MAESTRO choices are now named "MAESTRO 2004" … "MAESTRO 2018".
+- Fixed: stripes in the high-frequency hiss.
 
 Download the zip for your computer, unzip it and follow its `INSTALL.txt`:
 

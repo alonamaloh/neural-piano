@@ -11,10 +11,10 @@ Neural Piano for Linux (x86-64; needs a processor with AVX2: almost any PC from 
    desktop distribution.
 
 Controls:
-  Recording     which MAESTRO year (2004-2018) to imitate: piano, hall and microphones
+  Recording     MAESTRO 2004 ... MAESTRO 2018 (concert halls) or SMD studio
   Volume        output level
   Room & noise  100%: the recordings' steady background (hiss, air); 0%: removed
-  Reverb        the hall's echo: 0% dry (add your own), 70% default, up to 150%
+  Reverb        the hall's echo: 0% dry (add your own), 100% default, up to 150%
 
 License: CC BY-NC-SA 4.0 (see LICENSE.txt). Free to use and share; not for commercial use.
-Trained on the MAESTRO dataset. Source code: https://github.com/alonamaloh/neural-piano
+Trained on the MAESTRO and Saarland Music Data (SMD) datasets. Source code: https://github.com/alonamaloh/neural-piano

@@ -21,8 +21,11 @@ public:
 
     static juce::AudioProcessorValueTreeState::ParameterLayout layout(const PluginCore& c) {
         juce::StringArray years;
-        for (int i = 0; i < c.eng.n_years(); ++i) years.add(juce::String(c.eng.year_label(i)));
-        int def = std::max(0, years.indexOf("2015"));
+        for (int i = 0; i < c.eng.n_years(); ++i) {
+            const int y = c.eng.year_label(i);                     // MAESTRO years; 3000 = the Saarland Music Data piano
+            years.add(y == 3000 ? juce::String("SMD studio") : "MAESTRO " + juce::String(y));
+        }
+        int def = std::max(0, years.indexOf("MAESTRO 2015"));
         juce::AudioProcessorValueTreeState::ParameterLayout l;
         l.add(std::make_unique<juce::AudioParameterChoice>(juce::ParameterID{"year", 1}, "Recording", years, def));
         l.add(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{"volume", 1}, "Volume",
