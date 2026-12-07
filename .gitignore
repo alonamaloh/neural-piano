@@ -22,3 +22,4 @@ build/
 /cpp/np_bench
 *.wav
 .DS_Store
+/cpp/models48*/
