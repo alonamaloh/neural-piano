@@ -309,3 +309,12 @@ is also gated by the MIDI envelope (full level for 60 ms after key strikes, key 
 fade; was 30 ms / 40 ms and no releases), while the room branch is scaled as before. Separation test on joint_01 step 6000:
 attacks -0.2 dB, background -54.8 -> silent at 0% => PASS (it failed by training in every checkpoint).
 Running: runs/joint_02 (attack loss --w-att 20, weaker over-production penalty), from joint_01 step 6000.
+
+2026-12-06 ~20:15, JOINT ROUND 2 (runs/joint_02, attack loss --w-att 20, weaker over-production penalty; validation 0.704 / 3.90):
+- full plugin vs real: 0.678 / 4.03 (same as round 1); v0.2 0.661 / 4.19.
+- attack, all notes, first 10 ms: 500-2k now -18.6 vs real -18.1 (round 1 -30.7); 2-8k +1.4 dB (was -8.4); 125-500 still
+  -21.3 vs -10.4. Treble C5-C7 first 10 ms: 500-2k -14.2 vs -10.9 (round 1 -21.1); 125-500 -20.3 vs -10.8 (unchanged).
+- hall: per-year correction (analysis/correct_hall.py, shrink n/(n+8)): 2013 250-500 Hz +8.4 -> +6.3 dB, 2015 +6.4 -> +2.8;
+  overall within ~1 dB. Room & noise with the engine gate: PASS (attacks -0.2 dB, background silent at 0%).
+- treble upper partials still +3..+8 dB; room tone -3..-8 dB; loudness slope -0.19.
+Model: runs/joint_02/s1_6000_hall.pt + runs/joint_02/ckpt_6000.pt (export cpp/models48_j2h). Listening page published.
