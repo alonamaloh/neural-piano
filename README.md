@@ -109,6 +109,27 @@ From `plugin/`:
 On an Intel or AMD PC, add `-mavx2 -mfma -mf16c` after `-O3`. It prints how many times faster
 than real time it runs. Below 1.0x means crackles.
 
+Convert any MIDI file to the events format `np_bench` reads with `midi2events.py` (needs `mido`):
+
+    python3 ../midi2events.py ../examples/midi/song.mid /tmp/song.events.bin
+
+### Live playing without a DAW (Linux, ALSA)
+
+`cpp/np_live.cpp` is a small headless realtime player: ALSA sequencer MIDI in → the same
+`PluginCore` the plugin uses → ALSA PCM out. No GUI, no DAW; handy for a keyboard appliance
+setup or a headless box. It auto-subscribes to readable MIDI ports (hot-plug included) and
+takes the recording, reverb, room level, sample rate and buffer size as flags:
+
+    make -C ../cpp np_live        # needs the ALSA headers (libasound2-dev on Debian/Ubuntu)
+    ./../cpp/np_live models/ko.bin models/res.bin --year 10 --reverb 0 --room 0 --buffer 128
+
+`--year` is an index into the recording list stored in `ko.bin` (for the current model:
+0=MAESTRO 2004, 1=2006, 2=2008, 3=2009, 4=2011, 5=2013, 6=2014, 7=2015, 8=2017, 9=2018,
+10=SMD studio). `--midi-name CASIO` restricts subscriptions to matching ports, `--test-note 60`
+sounds one middle C at startup, Ctrl-C quits. Note the sequencer fd must be polled before
+draining events — with PipeWire's ALSA seq plugin, `snd_seq_event_input_pending` alone
+never reports queued events.
+
 ## How it was made
 
 **[How Neural Piano works](docs/how_it_works.md)** explains the sound model, the networks, the training

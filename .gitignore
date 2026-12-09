@@ -20,6 +20,7 @@ build/
 /cpp/osc_bench
 /cpp/test_core
 /cpp/np_bench
+/cpp/np_live
 *.wav
 .DS_Store
 /cpp/models48*/

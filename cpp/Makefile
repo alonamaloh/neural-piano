@@ -16,3 +16,6 @@ chain: chain.cpp
 
 chain16: chain.cpp
 	$(CXX) $(CXXFLAGS) -DWEIGHTS_FP16 -o $@ $<
+
+np_live: np_live.cpp
+	$(CXX) $(CXXFLAGS) -Ithird_party/simde -o $@ $< -pthread -lasound
